@@ -25,6 +25,8 @@ export type MapLocationRow = {
   timezone?: string | null;
   /** Present on /map/live only; null = unknown availability. */
   live?: LivePayload;
+  /** "INACTIVE" = venue deactivated by ops; still shown, dimmed like offline. */
+  status?: string;
 };
 
 /** Machine-auth GET /stations?include_live=true row. */
@@ -100,9 +102,10 @@ export function mapMapLocation(row: MapLocationRow): Station | null {
   const hasStation = Boolean(row.has_station ?? row.hasStation ?? true);
   if (!hasStation) return null;
 
-  const live = row.live ?? null;
+  const locationInactive = String(row.status ?? "").toUpperCase() === "INACTIVE";
+  const live = locationInactive ? null : row.live ?? null;
   const hasLiveData = live != null;
-  const online = hasLiveData ? Boolean(live.online) : true;
+  const online = locationInactive ? false : hasLiveData ? Boolean(live.online) : true;
   const filled = hasLiveData ? Math.max(0, Math.round(toNumber(live.batteryCount, 0))) : 0;
   const open = hasLiveData ? Math.max(0, Math.round(toNumber(live.openSlots, 0))) : undefined;
   const slotCapacity =
@@ -123,8 +126,15 @@ export function mapMapLocation(row: MapLocationRow): Station | null {
     ...(row.timezone ? { timezone: row.timezone } : {}),
     hasStation,
     hasLiveData,
-    status: hasLiveData ? (online ? "open" : "closed") : "open",
-    hours: !hasLiveData ? "Availability unknown" : online ? "Online now" : "Station offline",
+    ...(locationInactive ? { locationInactive } : {}),
+    status: locationInactive ? "closed" : hasLiveData ? (online ? "open" : "closed") : "open",
+    hours: locationInactive
+      ? "Temporarily unavailable"
+      : !hasLiveData
+        ? "Availability unknown"
+        : online
+          ? "Online now"
+          : "Station offline",
   };
 }
 

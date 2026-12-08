@@ -61,6 +61,24 @@ test("inactive venues drop live counts and merge without duplicating a live pin"
   );
 });
 
+test("an inactive venue from the public map is dimmed like an offline station", () => {
+  const station = mapMapLocation({
+    locationId: "loc-winter",
+    ...chicago,
+    status: "INACTIVE",
+    live: { online: false, batteryCount: null, openSlots: null },
+  })!;
+  assert.equal(station.locationInactive, true);
+  assert.equal(station.online, false);
+  assert.equal(station.hours, "Temporarily unavailable");
+  assert.equal(getStationDetails(station).unavailable, true);
+  assert.equal(stationsToGeoJSON([station]).features[0].properties.dimmed, 1);
+
+  const active = mapMapLocation({ locationId: "loc-on", ...chicago, status: "ACTIVE", live: { online: true, batteryCount: 2, openSlots: 4 } })!;
+  assert.equal(active.locationInactive, undefined);
+  assert.equal(stationsToGeoJSON([active]).features[0].properties.dimmed, 0);
+});
+
 test("station details: live counts win over the type capacity", () => {
   const station = mapFoundationStation({
     type: "SLOT_24_BLACK",
