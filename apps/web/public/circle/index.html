@@ -1,0 +1,434 @@
+<!doctype html><html><head><meta charset=utf8><base href="/circle/"><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>CRCL</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=Lexend+Zetta:wght@400;500&display=swap">
+<style>
+/* Layout: one quiet centered mark; then events stacked vertically, each a ring of photos you turn left or right. */
+:root{
+  --paper:#FAFAFA;
+  --ink:#121212;
+  --muted:#8A8A8A;
+  --hair:#E4E4E4;
+  --font:"Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: light;
+}
+html,body{height:100%}
+body{background:var(--paper);color:var(--ink);font-family:var(--font);font-size:14px;-webkit-font-smoothing:antialiased;overflow:hidden}
+a{color:inherit}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
+:focus-visible{outline:1px solid var(--ink);outline-offset:4px}
+
+/* Door */
+.door{height:100%;display:flex;align-items:center;justify-content:center;
+  padding-left:max(16px, env(safe-area-inset-left, 0px));padding-right:max(16px, env(safe-area-inset-right, 0px));
+  transition:opacity .6s ease}
+.door.leaving{opacity:0}
+.stack{display:flex;flex-direction:column;align-items:center;gap:40px;width:100%;max-width:340px}
+.mark{display:block;width:min(260px, 66vw);height:auto;max-width:100%;opacity:0;animation:appear 1.6s ease .1s forwards}
+.word{font-weight:500;font-size:40px;line-height:1;letter-spacing:.02em;opacity:0;animation:rise 1s ease 1.6s forwards}
+.form{width:100%;opacity:0;animation:rise 1s ease 1.2s forwards}
+.field{display:flex;align-items:center;border-bottom:1px solid var(--hair);transition:border-color .3s}
+.field:focus-within{border-color:var(--ink)}
+.field input{flex:1;min-width:0;border:0;background:transparent;outline:none;font:inherit;font-size:15px;color:var(--ink);padding:10px 0}
+.field input::placeholder{color:var(--muted)}
+.field button{font-size:18px;padding:6px 0 6px 12px;color:var(--muted);transition:color .2s}
+.field button:hover,.field input:not(:placeholder-shown)+button{color:var(--ink)}
+.note{margin-top:14px;min-height:18px;font-size:12px;color:var(--muted);text-align:center}
+.note.err{color:var(--ink)}
+@keyframes appear{from{opacity:0;transform:scale(.97)}to{opacity:1;transform:none}}
+@keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+/* Archive */
+.archive{position:fixed;inset:0;opacity:0;transition:opacity .8s ease}
+.archive.on{opacity:1}
+.events{height:100%;overflow-y:auto;overflow-x:hidden;overscroll-behavior-x:none;scroll-snap-type:y mandatory;overscroll-behavior:contain}
+.event{height:100%;scroll-snap-align:start;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:28px;
+  padding-top:calc(env(safe-area-inset-top, 0px) + 32px);padding-bottom:calc(env(safe-area-inset-bottom, 0px) + 48px);
+  padding-left:max(16px, env(safe-area-inset-left, 0px));padding-right:max(16px, env(safe-area-inset-right, 0px))}
+.event h2{font-family:"Lexend Zetta", var(--font);font-weight:400;font-size:clamp(18px,2.6vw,26px);line-height:1;margin:0;letter-spacing:0;text-align:center}
+.event{overflow:hidden}
+.ring{--w:min(62vw, calc(52vh * 4 / 3), 620px);position:relative;width:100%;height:calc(var(--w) * 3 / 4);
+  perspective:1400px;touch-action:pan-y;user-select:none;-webkit-user-select:none;outline:none}
+.card{position:absolute;left:50%;top:0;width:var(--w);aspect-ratio:4/3;margin-left:calc(var(--w) / -2);
+  transition:transform .7s cubic-bezier(.22,.8,.24,1), opacity .7s ease, filter .7s ease;
+  text-decoration:none;display:block;overflow:hidden;cursor:pointer;-webkit-user-drag:none}
+.ring.live .card{transition:none}
+.card img{display:block;width:100%;height:100%;object-fit:cover;pointer-events:none;-webkit-user-drag:none}
+.soon{position:relative;width:var(--w);max-width:100%;aspect-ratio:4/3;margin:0 auto;border:1px solid var(--hair);display:flex;align-items:center;justify-content:center}
+.soon p{font-size:13px;color:var(--muted);margin:0}
+.under{display:flex;gap:24px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.under a{text-decoration:none;transition:color .2s}
+.under a:hover{color:var(--ink)}
+.back{position:fixed;z-index:10;top:calc(env(safe-area-inset-top, 0px) + 18px);left:max(20px, calc(env(safe-area-inset-left, 0px) + 20px));
+  font-size:18px;line-height:1;padding:6px;color:var(--muted);transition:color .2s}
+.back:hover{color:var(--ink)}
+.hint{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom, 0px) + 16px);
+  font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);padding:10px 12px;transition:opacity .4s, color .2s}
+.hint:hover{color:var(--ink)}
+/* Same small arrow at the top of earlier events, to go back up to the newer one */
+.event{position:relative}
+.up{position:absolute;top:calc(env(safe-area-inset-top, 0px) + 14px);left:50%;transform:translateX(-50%);white-space:nowrap;
+  font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);padding:10px 12px;transition:color .2s}
+.up:hover{color:var(--ink)}
+
+@media (max-width:520px){ .ring{--w:min(74vw, calc(52vh * 4 / 3))} .word{font-size:36px} }
+@media (prefers-reduced-motion: reduce){
+  .mark{animation:none;opacity:1}
+  .word,.form{animation:none;opacity:1}
+  .door,.archive,.card{transition:none}
+}
+</style>
+
+<main class="door" id="door">
+  <div class="stack">
+    <img class="mark" src="crcl.png?v=3" alt="circle" width="476" height="476">
+    <form class="form" id="form" novalidate>
+      <div class="field">
+        <input id="email" type="email" inputmode="email" autocomplete="email" placeholder="Access photos by invitation email" aria-label="Invitation email" required>
+        <button type="submit" aria-label="Enter">&rarr;</button>
+      </div>
+      <p class="note" id="note" aria-live="polite"></p>
+    </form>
+  </div>
+</main>
+
+<div class="archive" id="archive" hidden>
+  <button class="back" id="back" type="button" aria-label="Back to home">&larr;</button>
+  <div class="events" id="events"></div>
+  <button class="hint" id="hint" type="button">&darr;&nbsp; Fall 26</button>
+</div>
+
+<script>
+const FALL = [
+  ["IMG_9895","1dYgNA4jEMDTGZSQ6VBgQBaMjqpcny5pT"],["IMG_9896","1pZh5oRsuKgd57n4SsTGWTVxg5psZqBWh"],
+  ["IMG_9897","1t9NB0oQu7cmYfxyWzJEE11lodhB10SI4"],["IMG_9898","119WYsDXcnbl_u3HIcvywXYTg6j7adhPx"],
+  ["IMG_9899","1jzdKxEl22gnLFSC0YHbXkGzhne65iQI5"],["IMG_9900","1d_PU1s1eWrjR8NZ5vsInsjhtGo9rZni_"],
+  ["IMG_9901","1k5jOLsm0HH1zyaCmwKkm8M_nhw5vALXX"],["IMG_9902","14mmmabub2Ddy-fEyl8lS2k3BSmTkz6TL"],
+  ["IMG_9903","1z85rU70kq0bGkvlT4Ov8lz3Y3KJ6_850"],["IMG_9904","1fr-kQhiwbU8j5hFcESKme1NEB63PQrZO"],
+  ["IMG_9905","194NCQtusAwCarSX9wss6W_qVZN_e41RR"],["IMG_9906","1mXuCGweHCsGBQSXkgCcaXHSzDZON05I6"],
+  ["IMG_9907","1oos4o0qdcE6Yxt6YYbjEwjKFkmOBq_sK"],["IMG_9908","1vA400vnx7e3xU_WKAqzaBBZNp5i7wZ-Z"],
+  ["IMG_9909","1_Xef08qA9vZwqa49WxF29LO8UYYVUVoY"],["IMG_9910","1JqKY89ZH7-6vmFgFEt90O-1uxhRZoxGp"],
+  ["IMG_9911","1kapLGPJ9kCfX8lqavNDYiOLsAdtdmOrr"],["IMG_9912","1R9gHNE3MZkGbt8TOjgAdTH7PL0HXH0R0"],
+  ["IMG_9913","1tzqMZ1Qx6vhfzWyOpbkcSLhjpdBzHNYh"],["IMG_9914","1VVJCjSvVqdxfV13IIwXkeW2o0Ujh2NNK"]
+];
+
+// Photo order: these first, then the rest by file number
+const FALL_FIRST = ["IMG_9896","IMG_9899","IMG_9898","IMG_9897","IMG_9900"];
+const FALL_LAST = "IMG_9911";
+const rank = ([f]) => { if (f === FALL_LAST) return 1000; const i = FALL_FIRST.indexOf(f); return i < 0 ? 100 : i; };
+FALL.sort((p, q) => rank(p) - rank(q));
+
+const WINTER = [
+  ["IMG_0345","1LoTxEUimcB7gEtp8LWv2jjmdvQoX4EHv"],["IMG_0346","1DEtXJ5d8MWj9Pw6uzc4gwxZv55iJLu4e"],
+  ["IMG_0347","1zvrmHFATdfQJheELKko61ZorpHj1TLOh"],["IMG_0349","1is0is3Q7iK2cZwKASE8AXvlf6C_FhVbp"],
+  ["IMG_0350","1_tROocDiwQmE5pKPJpB9HRYnq4zj9mN8"],["IMG_0351","1bbh0guRmnLrXPp2lUctK17YvGM_l1lNE"],
+  ["IMG_0352","1ebfw0URpeShU8MmIIWK5IBFvHe1MRJol"],["IMG_0353","1a4Lk4xSS_wdDh8QZZYVZfXw2lm-wp83c"],
+  ["IMG_0354","1974ubSTIEyb9xy_TnYXfmG38449FpFlS"],["IMG_0355","1lH0VrTSS2Ar29kaeEibUpmjy4FdzCZkD"],
+  ["IMG_0356","1oMX0OgrhM5JZOHskHpfJfPMjB5RJyATE"],["IMG_0357","1GkPxkAZhdW263KiCJ9tuN02ZYrXMdH5b"],
+  ["IMG_0358","1ReB9lbF4JBCVa5IueEHpKdpx224m9fhn"],["IMG_0359","184AwP0CF42blnpFZJ2xzukcmqr3DSK7X"],
+  ["IMG_0360","1w9i7oOJh528ctyz0fLvJONf6sojyysLF"],["IMG_0361","1_KzwLUkiZsLOmtBjEivQXyIXVYj-1Cqr"],
+  ["IMG_0362","1iymSTz82BiXUVfRieKvVmW4TYZwl9wgm"],["IMG_0363","18Grc3ZPBo7dNMx65ce54u2B7YOiOIdjY"],
+  ["IMG_0364","1siKn6j5SAoSUz7ZeIAqDl-odBssErqQ3"],["IMG_0365","1kKr7O7omT4_1xj1BkbwO91618G6xVSNm"],
+  ["IMG_0366","1TMRpxpFtg9tkBgPOvFo1qNatlId6M5h-"],["IMG_0367","1r3SyTMP9DxO5IQdZUPdfmzphtYwxxfj0"],
+  ["IMG_0368","13Wh8T47Vv7aTMBoaWXBa08xkiv1dGZDK"],["IMG_0369","1WbHpQG6Q8K6HGh1WP9TvoclNcC-GBc80"],
+  ["IMG_0372","1BIaSnGI5ZAm9NYK1X8Ul5L-0-Io9DiBv"],["IMG_0373","1ebdiTXV_J33iCAAkOeK40jkHd0oN6iUS"],
+  ["IMG_0374","1au8L1BarVKM8-CjN3bUMMkUJHvz9G562"],["IMG_0375","1A4VflYcSt0HF5o_u9D1l0EdBhSF7u66u"],
+  ["IMG_0376","1lJ6maejtBxvC2jok9FSvwo1dtdTVci1J"],["IMG_0377","1rMR3PQ7ohUF_t75q06Hg_UcyJVy2trGs"],
+  ["IMG_0378","11jxfhf7Bsq7PziN7C4gfv1g73NGL-QAo"]
+];
+
+// Winter photo order: these first, then the rest by file number, then 0345–0356 last
+const WINTER_FIRST = ["IMG_0375","IMG_0367","IMG_0372","IMG_0374"];
+const wRank = ([f]) => { const i = WINTER_FIRST.indexOf(f); if (i >= 0) return i; const n = +f.slice(4); if (n === 359 || n === 360) return 600 + n; return n <= 356 ? 1000 + n : 100 + n; };
+WINTER.sort((p, q) => wRank(p) - wRank(q));
+
+// Newest event first; scroll down for earlier ones
+const EVENTS = [
+  {name:"Winter 26", short:"W26", photos:WINTER, folder:"https://drive.google.com/drive/folders/1gH1rmtYqws1SwbKQiVka932dUyDKMi_s"},
+  {name:"Fall 26", short:"F26", photos:FALL, folder:"https://drive.google.com/drive/folders/1fRXDf6niS_dtHx-hss8y49Yvv0EJ7l4e"}
+];
+
+const $ = id => document.getElementById(id);
+const pad = n => String(n).padStart(2,"0");
+
+// Activity goes to the CRCL Activity tab of the event sheet, under the guest's invitation email
+function guestEmail(){ try { return sessionStorage.getItem("circle-email") || ""; } catch(e){ return ""; } }
+function track(action, event){
+  const email = guestEmail();
+  if (!email) return;
+  try {
+    fetch("/api/circle/track", {method:"POST", headers:{"Content-Type":"application/json"}, keepalive:true,
+      body: JSON.stringify({email, action, event})}).catch(() => {});
+  } catch(e){}
+}
+// Once per visit: an earlier event scrolled into view
+const seen = new Set();
+const viewed = "IntersectionObserver" in window ? new IntersectionObserver(entries => entries.forEach(en => {
+  const name = en.target.dataset.event;
+  if (!en.isIntersecting || seen.has(name)) return;
+  seen.add(name); track("viewed_previous", name);
+}), {threshold: 0.6}) : null;
+
+const rings = [];
+
+function makeRing(sec, ev){
+  const n = ev.photos.length;
+  const ring = sec.querySelector(".ring");
+  const pos = sec.querySelector("[data-pos]");
+  const cards = ev.photos.map(([file, id], i) => {
+    const a = document.createElement("div");
+    a.className = "card";
+    a.draggable = false; a.setAttribute("role", "button");
+    a.style.background = "var(--hair)";
+    a.setAttribute("aria-label", file);
+    a.innerHTML = `<img src="photos/${file}.jpg" alt="" loading="${i < 3 || i > n - 3 ? "eager" : "lazy"}" decoding="async">`;
+    ring.appendChild(a);
+    return a;
+  });
+
+  // p is a continuous position: 3.4 means between photo 4 and 5. Dragging moves it smoothly; release snaps it.
+  let p = 0;
+  const wrap = d => { d = ((d % n) + n) % n; return d > n / 2 ? d - n : d; };
+  const fade = a => a <= 1 ? 1 - a * 0.45 : a <= 2 ? 0.55 - (a - 1) * 0.37 : Math.max(0, 0.18 - (a - 2) * 0.18);
+  function render(){
+    const w = cards[0].offsetWidth;
+    cards.forEach((c, i) => {
+      const d = wrap(i - p), a = Math.abs(d);
+      c.style.transform = `translateX(${d * w * 0.58}px) translateZ(${-a * 140}px) rotateY(${-d * 28}deg)`;
+      c.style.opacity = fade(a);
+      c.style.filter = `grayscale(${Math.min(a, 1) * 0.3})`;
+      c.style.zIndex = String(100 - Math.round(a * 10));
+      c.style.pointerEvents = a > 2.5 ? "none" : "auto";
+      c.tabIndex = a < 0.5 ? 0 : -1;
+      c.dataset.d = Math.round(d);
+    });
+    const cur = ((Math.round(p) % n) + n) % n;
+    pos.textContent = `${pad(cur + 1)} / ${pad(n)}`;
+  }
+  const live = on => ring.classList.toggle("live", on);   // .live = follow the finger with no easing
+  const snap = () => { live(false); p = Math.round(p); render(); };
+  const go = step => { live(false); p = Math.round(p) + step; render(); };
+
+  // Drag / swipe with mouse or finger: the ring follows, then settles on the nearest photo
+  let x0 = null, p0 = 0, moved = false, lastX = 0, lastT = 0, vel = 0;
+  ring.addEventListener("pointerdown", e => {
+    x0 = lastX = e.clientX; lastT = performance.now(); p0 = p; moved = false; vel = 0;
+  });
+  ring.addEventListener("pointermove", e => {
+    if (x0 === null) return;
+    const dx = e.clientX - x0;
+    if (!moved && Math.abs(dx) > 6){ moved = true; live(true); try { ring.setPointerCapture(e.pointerId); } catch(_){} }
+    if (!moved) return;
+    const w = cards[0].offsetWidth * 0.58;
+    const t = performance.now(); vel = (e.clientX - lastX) / Math.max(1, t - lastT); lastX = e.clientX; lastT = t;
+    p = p0 - dx / w; render();
+  });
+  const end = () => {
+    if (x0 === null) return;
+    x0 = null;
+    if (moved){
+      // a quick flick carries to the next photo even if the drag was short
+      const flick = Math.abs(vel) > 0.4 ? (vel < 0 ? 1 : -1) : 0;
+      live(false);
+      p = flick && Math.round(p) === Math.round(p0) ? Math.round(p0) + flick : Math.round(p);
+      render();
+      setTimeout(() => moved = false, 0);
+    }
+  };
+  ring.addEventListener("pointerup", end);
+  ring.addEventListener("pointercancel", end);
+
+  cards.forEach(c => c.addEventListener("click", e => {
+    e.preventDefault(); if (moved) return;
+    const d = Number(c.dataset.d); go(d === 0 ? 1 : d);
+  }));
+
+  // Two-finger trackpad swipe: the ring follows the fingers, then settles
+  let settle = 0;
+  ring.addEventListener("wheel", e => {
+    if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;    // vertical scrolling stays with the page
+    e.preventDefault();
+    live(true);
+    const w = cards[0].offsetWidth * 0.58;
+    p += Math.max(-0.35, Math.min(0.35, e.deltaX / w));
+    render();
+    clearTimeout(settle); settle = setTimeout(snap, 120);
+  }, {passive: false});
+
+  rings.push({sec, go, render});
+  render();
+}
+
+function build(){
+  const root = $("events");
+  root.innerHTML = ""; rings.length = 0;
+  if (viewed) viewed.disconnect();
+  EVENTS.forEach((ev, i) => {
+    const sec = document.createElement("section");
+    sec.className = "event";
+    const n = ev.photos.length;
+    sec.innerHTML = (i ? `<button class="up" type="button">&uarr;&nbsp; ${EVENTS[i - 1].name}</button>` : "") + `<h2>${ev.name}</h2>` + (n
+      ? `<div class="ring" tabindex="0" aria-label="${ev.name} photos. Swipe or use the arrow keys."></div>
+         <div class="under"><span data-pos></span>${ev.folder ? `<a href="${ev.folder}" target="_blank" rel="noopener">Download</a>` : ""}</div>`
+      : `<div class="soon"><p>Photos after the night</p></div>`);
+    root.appendChild(sec);
+    if (n) makeRing(sec, ev);
+    const dl = sec.querySelector(".under a");
+    if (dl) dl.addEventListener("click", () => track("download", ev.name));
+    if (i && viewed){ sec.dataset.event = ev.name; viewed.observe(sec); }
+    const up = sec.querySelector(".up");
+    if (up) up.addEventListener("click", () => root.children[i - 1].scrollIntoView({behavior: "smooth"}));
+  });
+  $("hint").hidden = EVENTS.length < 2;
+  root.scrollTop = 0; $("hint").style.opacity = 1;
+}
+
+// "Previous events" fades once you scroll; tapping it scrolls to the next event down
+$("events").addEventListener("scroll", () => {
+  const off = $("events").scrollTop > 40;
+  $("hint").style.opacity = off ? 0 : 1; $("hint").style.pointerEvents = off ? "none" : "";
+}, {passive:true});
+$("hint").addEventListener("click", () => {
+  const next = $("events").children[1];
+  if (next) next.scrollIntoView({behavior: "smooth"});
+});
+
+window.addEventListener("resize", () => rings.forEach(r => r.render()));
+
+document.addEventListener("keydown", e => {
+  if ($("archive").hidden || !["ArrowLeft","ArrowRight"].includes(e.key)) return;
+  const r = rings.find(({sec}) => { const b = sec.getBoundingClientRect(); return Math.abs(b.top) < b.height / 2; });
+  if (r) r.go(e.key === "ArrowLeft" ? -1 : 1);
+});
+
+function enter(){
+  $("door").classList.add("leaving");
+  setTimeout(() => {
+    $("door").hidden = true;
+    $("archive").hidden = false;
+    build();
+    requestAnimationFrame(() => $("archive").classList.add("on"));
+  }, 500);
+  try { sessionStorage.setItem("circle-in", "1"); } catch(e){}
+}
+
+$("form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const v = $("email").value, note = $("note");
+  note.className = "note";
+  if (!/^\S+@\S+\.\S+$/.test(v.trim())) { note.textContent = "Enter an email address."; note.classList.add("err"); return; }
+  let ok = false;
+  try {
+    const r = await fetch("/api/circle/enter", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({email: v.trim()})});
+    if (!r.ok) throw new Error(String(r.status));
+    ok = (await r.json()).ok === true;
+  } catch(err) { note.textContent = "Couldn't check the list. Try again."; note.classList.add("err"); return; }
+  if (ok) { note.textContent = ""; try { sessionStorage.setItem("circle-email", v.trim().toLowerCase()); } catch(e){} enter(); }
+  else { note.textContent = "This email isn't on the list."; note.classList.add("err"); }
+});
+
+$("back").addEventListener("click", () => {
+  try { sessionStorage.removeItem("circle-in"); sessionStorage.removeItem("circle-email"); } catch(e){}
+  $("archive").classList.remove("on");
+  $("archive").hidden = true;
+  $("door").hidden = false;
+  $("door").classList.remove("leaving");
+  $("email").value = ""; $("note").textContent = "";
+});
+
+// Home image: the photo with "circle" set in Lexend Zetta on top; faint snow the cursor blows around like wind
+(function porthole(){
+  const img = document.querySelector("img.mark");
+  if (!img) return;
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const load = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
+  const font = document.fonts ? document.fonts.load('400 40px "Lexend Zetta"').catch(() => {}) : Promise.resolve();
+  Promise.all([load("crcl-land.png?v=2"), font])
+  .then(([land]) => {
+    const w = land.naturalWidth, h = land.naturalHeight;
+    const c = document.createElement("canvas");
+    c.width = w; c.height = h; c.className = "mark";
+    c.setAttribute("role", "img"); c.setAttribute("aria-label", "circle");
+    const ctx = c.getContext("2d");
+
+    const OX = 236, OY = 237.5, R = 226;            // the photo's circle (image pixels)
+    const RIN = R - 3;
+
+    // Photo + word, drawn once
+    const base = document.createElement("canvas"); base.width = w; base.height = h;
+    const b = base.getContext("2d");
+    b.drawImage(land, 0, 0, w, h);
+    const WORD = "circle";
+    b.font = '400 40px "Lexend Zetta", sans-serif';
+    const size = 40 * (w * 0.46) / b.measureText(WORD).width;
+    b.font = `400 ${size}px "Lexend Zetta", sans-serif`;
+    b.fillStyle = "#121212"; b.textAlign = "center"; b.textBaseline = "middle";
+    b.fillText(WORD, OX, OY + 4);
+
+    ctx.drawImage(base, 0, 0);
+    img.replaceWith(c);
+    if (still) return;
+
+    // Snow
+    const rnd = (lo, hi) => lo + Math.random() * (hi - lo);
+    const TOUCH_K = matchMedia("(pointer: coarse)").matches ? 1.7 : 1;   // bigger, brighter flakes on phones
+    const spawn = (f, top) => {
+      f.x = OX + rnd(-R, R); f.y = top ? OY - R - 4 : OY + rnd(-R, R);
+      f.r = rnd(0.6, 1.9) * TOUCH_K; f.v = rnd(6, 16); f.a = Math.min(0.85, rnd(0.25, 0.65) + (TOUCH_K > 1 ? 0.15 : 0));
+      f.p = rnd(0, 6.28); f.s = rnd(0.4, 1.2); f.vx = 0; f.vy = 0;
+      return f;
+    };
+    const FLAKES = Array.from({length: 48}, () => spawn({}, false));
+
+    // Wind: the cursor pushes nearby flakes away, and a quick sweep drags them along with it
+    let mx = -1e4, my = -1e4, mvx = 0, mvy = 0, lastMove = 0;
+    const REACH = 120;                                // image pixels
+
+    let last = performance.now();
+    function frame(now){
+      requestAnimationFrame(frame);
+      if (document.getElementById("door").hidden) return;
+      const dt = Math.min(0.05, (now - last) / 1000); last = now;
+      mvx *= 0.9; mvy *= 0.9;                        // gust fades out
+      ctx.drawImage(base, 0, 0);
+      ctx.save();
+      ctx.beginPath(); ctx.arc(OX, OY, RIN, 0, Math.PI * 2); ctx.clip();
+      ctx.fillStyle = "#fff";
+      for (const f of FLAKES){
+        const dx = f.x - mx, dy = f.y - my, d = Math.hypot(dx, dy);
+        if (d < REACH && d > 0.01){
+          const k = (1 - d / REACH) ** 2;
+          f.vx += (dx / d * 1400 + mvx * 4) * k * dt;
+          f.vy += (dy / d * 1400 + mvy * 4) * k * dt;
+        }
+        f.vx *= 0.975; f.vy *= 0.975;                  // settle back to a gentle fall
+        f.x += (f.vx + Math.sin(now / 1000 * f.s + f.p) * 4) * dt;
+        f.y += (f.vy + f.v * (0.6 + f.r * 0.4)) * dt;
+        const ox = f.x - OX, oy = f.y - OY;
+        if (f.y > OY + R + 4 || Math.abs(ox) > R + 20 || oy < -R - 30) spawn(f, true);
+        ctx.globalAlpha = f.a;
+        ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
+    requestAnimationFrame(frame);
+
+    window.addEventListener("pointermove", e => {
+      const r = c.getBoundingClientRect();
+      const nx = (e.clientX - r.left) * w / r.width, ny = (e.clientY - r.top) * h / r.height;
+      const t = performance.now(), dt = Math.max(0.008, (t - lastMove) / 1000);
+      if (mx > -1e3){ mvx = (nx - mx) / dt; mvy = (ny - my) / dt; }
+      const cap = 1500, sp = Math.hypot(mvx, mvy); if (sp > cap){ mvx *= cap / sp; mvy *= cap / sp; }
+      mx = nx; my = ny; lastMove = t;
+    });
+    document.documentElement.addEventListener("pointerleave", () => { mx = my = -1e4; mvx = mvy = 0; });
+    window.addEventListener("pointerup", e => { if (e.pointerType === "touch"){ mx = my = -1e4; mvx = mvy = 0; } });
+  }).catch(() => { /* keep the plain image */ });
+})();
+
+let already = false;
+try { already = sessionStorage.getItem("circle-in") === "1"; } catch(e){}
+if (already) { $("door").hidden = true; $("archive").hidden = false; build(); $("archive").classList.add("on"); }
+</script>
+
+</body></html>
