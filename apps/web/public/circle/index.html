@@ -119,8 +119,7 @@ const rank = ([f]) => { if (f === FALL_LAST) return 1000; const i = FALL_FIRST.i
 FALL.sort((p, q) => rank(p) - rank(q));
 
 const WINTER = [
-  ["IMG_0345","1LoTxEUimcB7gEtp8LWv2jjmdvQoX4EHv"],["IMG_0346","1DEtXJ5d8MWj9Pw6uzc4gwxZv55iJLu4e"],
-  ["IMG_0347","1zvrmHFATdfQJheELKko61ZorpHj1TLOh"],["IMG_0349","1is0is3Q7iK2cZwKASE8AXvlf6C_FhVbp"],
+  ["IMG_0349","1is0is3Q7iK2cZwKASE8AXvlf6C_FhVbp"],
   ["IMG_0350","1_tROocDiwQmE5pKPJpB9HRYnq4zj9mN8"],["IMG_0351","1bbh0guRmnLrXPp2lUctK17YvGM_l1lNE"],
   ["IMG_0352","1ebfw0URpeShU8MmIIWK5IBFvHe1MRJol"],["IMG_0353","1a4Lk4xSS_wdDh8QZZYVZfXw2lm-wp83c"],
   ["IMG_0354","1974ubSTIEyb9xy_TnYXfmG38449FpFlS"],["IMG_0355","1lH0VrTSS2Ar29kaeEibUpmjy4FdzCZkD"],
@@ -137,9 +136,9 @@ const WINTER = [
   ["IMG_0378","11jxfhf7Bsq7PziN7C4gfv1g73NGL-QAo"]
 ];
 
-// Winter photo order: these first, then the rest by file number, then 0345–0356 last
+// Winter photo order: these first, then the rest by file number, then 0357–0358 and 0359–0360 after 0378, then 0349–0356 last
 const WINTER_FIRST = ["IMG_0375","IMG_0367","IMG_0372","IMG_0374"];
-const wRank = ([f]) => { const i = WINTER_FIRST.indexOf(f); if (i >= 0) return i; const n = +f.slice(4); if (n === 359 || n === 360) return 600 + n; return n <= 356 ? 1000 + n : 100 + n; };
+const wRank = ([f]) => { const i = WINTER_FIRST.indexOf(f); if (i >= 0) return i; const n = +f.slice(4); if (n === 357 || n === 358) return 500 + n; if (n === 359 || n === 360) return 600 + n; return n <= 356 ? 1000 + n : 100 + n; };
 WINTER.sort((p, q) => wRank(p) - wRank(q));
 
 // Newest event first; scroll down for earlier ones

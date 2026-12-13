@@ -128,7 +128,7 @@ export interface ActivityRow {
 export async function logActivity(row: ActivityRow): Promise<void> {
   const values = [[chicagoTime(), sheetText(row.name), sheetText(row.email), row.action, sheetText(row.event), row.device]];
   await sheets(
-    `/values/${encodeURIComponent(ACTIVITY_RANGE)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
+    `/values/${encodeURIComponent(ACTIVITY_RANGE)}:append?valueInputOption=USER_ENTERED&insertDataOption=OVERWRITE`,
     { method: "POST", body: JSON.stringify({ values }) },
   );
 }
