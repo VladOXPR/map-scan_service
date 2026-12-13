@@ -18,7 +18,7 @@ function limited(ip: string): boolean {
   return recent.length > MAX_TRIES;
 }
 
-/** CRCL door: is this email on the guest list? Every attempt is logged to the sheet. */
+/** Circle door: is this email on the guest list? Every attempt is logged to the sheet. */
 export async function POST(request: NextRequest) {
   const body = (await request.json().catch(() => null)) as { email?: unknown } | null;
   const typed = typeof body?.email === "string" ? body.email.trim().slice(0, 254) : "";
