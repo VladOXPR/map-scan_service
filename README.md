@@ -48,8 +48,19 @@ Website (`apps/web/.env.local`, Cloud Run `map-scan-service`):
 | `CUUB_SUPPORT_PHONE` | SMS support number |
 | `ANDROID_SHA256_CERT_FINGERPRINTS` | Comma-separated Play signing cert fingerprints for `assetlinks.json` |
 | `NEXT_PUBLIC_POSTHOG_KEY` / `NEXT_PUBLIC_POSTHOG_HOST` | PostHog project (optional) |
+| `CIRCLE_SHEET_ID` | CRCL event sheet (optional; defaults to the Quarterly Event Planning sheet) |
 
 App: see `apps/mobile/.env.example`.
+
+## CRCL photo page
+
+`/circle` serves the static site in `apps/web/public/circle` as-is (no app layout or CSS). Its email door posts to
+`/api/circle/enter`, which checks the **Guest List** tab of the event sheet (column D, rows with column A checked) and
+logs the attempt; Download clicks and scrolling to an earlier event go to `/api/circle/track`. Rows land in the sheet's
+**CRCL Activity** tab, and **CRCL Guests** summarises them per guest.
+
+The Cloud Run runtime service account needs **Editor** access to the sheet, and the Google Sheets API must be enabled
+in the project. cuub.tech/circle is a Framer page with a full-screen Embed of `https://go.cuub.tech/circle`.
 
 ## Deployment
 

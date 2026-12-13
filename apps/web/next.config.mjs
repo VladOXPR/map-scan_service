@@ -26,6 +26,9 @@ const nextConfig = {
     return [
       { source: "/map", destination: "/" },
       { source: "/map.html", destination: "/" },
+      // CRCL photo page: a static site in public/circle. Its <base href="/circle/"> resolves
+      // its relative asset paths, so it works at /circle (Next drops the trailing slash) and in a Framer embed.
+      { source: "/circle", destination: "/circle/index.html" },
     ];
   },
 };
