@@ -60,7 +60,8 @@ logs the attempt; Download clicks and scrolling to an earlier event go to `/api/
 **CRCL Activity** tab, and **CRCL Guests** summarises them per guest.
 
 The Cloud Run runtime service account needs **Editor** access to the sheet, and the Google Sheets API must be enabled
-in the project. cuub.tech/circle is a Framer page with a full-screen Embed of `https://go.cuub.tech/circle`.
+in the project. On the `circle.cuub.tech` host the page is served at `/` (a host-matched rewrite in next.config.mjs);
+that host is a Cloud Run domain mapping to this service plus a `circle` CNAME to `ghs.googlehosted.com`.
 
 ## Deployment
 
