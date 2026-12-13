@@ -1,12 +1,12 @@
 import { GoogleAuth } from "google-auth-library";
 
 /**
- * The CRCL photo page (public/circle) checks invitations against, and logs
+ * The Circle photo page (public/circle) checks invitations against, and logs
  * activity to, the "Quarterly Event Planning" Google Sheet.
  *
  * - Guests: "Guest List" tab, email in column D, invited when column A is checked.
  *   A cell may hold several emails separated by commas; any of them gets in.
- * - Activity: one row per event appended to the "CRCL Activity" tab.
+ * - Activity: one row per event appended to the "Web Activity" tab.
  *
  * On Cloud Run this authenticates as the service's runtime service account,
  * which needs Editor access to the sheet. Locally it uses Application Default
@@ -15,7 +15,7 @@ import { GoogleAuth } from "google-auth-library";
 
 const SHEET_ID = process.env.CIRCLE_SHEET_ID?.trim() || "1a6QoWwZ7YzlyqOcI0ZegCoO6SE64kwnVpf7xSYgkH-o";
 const GUEST_RANGE = "'Guest List'!A5:D";
-const ACTIVITY_RANGE = "'CRCL Activity'!A:F";
+const ACTIVITY_RANGE = "'Web Activity'!A:F";
 const GUESTS_TTL_MS = 60_000;
 const API = "https://sheets.googleapis.com/v4/spreadsheets";
 

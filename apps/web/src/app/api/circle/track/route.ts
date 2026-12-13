@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 const ACTIONS: CircleAction[] = ["download", "viewed_previous"];
 const EVENTS = ["Winter 26", "Fall 26"];
 
-/** CRCL activity after sign-in: Download clicks and scrolling to an earlier event. Guests only. */
+/** Circle activity after sign-in: Download clicks and scrolling to an earlier event. Guests only. */
 export async function POST(request: NextRequest) {
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   const email = typeof body?.email === "string" ? normalizeEmail(body.email) : "";

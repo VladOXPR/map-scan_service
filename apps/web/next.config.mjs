@@ -24,7 +24,7 @@ const nextConfig = {
   },
   async rewrites() {
     return {
-      // CRCL photo page on its own host: circle.cuub.tech/ shows it instead of the map.
+      // Circle photo page on its own host: circle.cuub.tech/ shows it instead of the map.
       // Runs before the app's "/" page; its assets and API already live under /circle and /api/circle.
       beforeFiles: [
         { source: "/", has: [{ type: "host", value: "circle\\..+" }], destination: "/circle/index.html" },
@@ -32,7 +32,7 @@ const nextConfig = {
       afterFiles: [
         { source: "/map", destination: "/" },
         { source: "/map.html", destination: "/" },
-        // CRCL photo page: a static site in public/circle. Its <base href="/circle/"> resolves
+        // Circle photo page: a static site in public/circle. Its <base href="/circle/"> resolves
         // its relative asset paths, so it works at /circle (Next drops the trailing slash) and in a Framer embed.
         { source: "/circle", destination: "/circle/index.html" },
       ],
