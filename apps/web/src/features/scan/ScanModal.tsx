@@ -2,25 +2,26 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { BatteryData, ScanPromo } from "@cuub/core";
-import { GradientButton } from "@/components/GradientButton";
-import { trackGetApp, useStoreLink } from "@/features/app-links/useStoreLink";
 import { cuubClient } from "@/lib/cuubClient";
 import { useDurationTimer } from "./useDurationTimer";
 
 export interface ScanModalProps {
   stickerId: string;
-  /** Rendered height of the card (0 while hidden), for laying out map chrome below it. */
+  /** Rendered height of the card and the venue promo under it (0 while hidden), for laying out map chrome below it. */
   onHeightChange?: (px: number) => void;
+  /** The Support button in the card: texts CUUB support. */
+  onSupport: () => void;
+  /** The promo's Directions: opens the venue's station on the map. */
+  onDirections: (locationId: string) => void;
 }
 
-export function ScanModal({ stickerId, onHeightChange }: ScanModalProps) {
+export function ScanModal({ stickerId, onHeightChange, onSupport, onDirections }: ScanModalProps) {
   const [open, setOpen] = useState(false);
   const [battery, setBattery] = useState<BatteryData | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [returned, setReturned] = useState(false);
   const [promo, setPromo] = useState<ScanPromo | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
-  const storeLink = useStoreLink();
 
   useEffect(() => {
     let cancelled = false;
@@ -89,57 +90,49 @@ export function ScanModal({ stickerId, onHeightChange }: ScanModalProps) {
     battery && !returned ? String(battery.duration ?? "00:00:00") : null;
   const duration = useDurationTimer(initialDuration, showDuration && !returned);
 
-  const onGetApp = () => {
-    trackGetApp(storeLink, "scan_card");
-    void cuubClient
-      .recordAppTap(stickerId)
-      .catch((err) => console.error("Error recording app tap:", err));
-  };
-
   if (!visible) return null;
 
   return (
-    <div ref={cardRef} className={`scan-card${showDuration ? "" : " scan-card--promo"}${promo ? " scan-card--venue" : ""}`}>
-      {promo && <VenuePromo promo={promo} />}
-      <div className="scan-card-row">
-      {showDuration && (
-        <div className="scan-card-stat">
-          <div className="scan-card-label">Duration</div>
-          <div className={`scan-card-value${returned ? " scan-card-value--returned" : ""}`}>
-            {returned ? "Battery returned" : duration}
+    <div ref={cardRef} className="scan-top">
+      <div className={`scan-card${showDuration ? "" : " scan-card--promo"}`}>
+        {showDuration && (
+          <div className="scan-card-stat">
+            <div className="scan-card-label">Duration</div>
+            <div className={`scan-card-value${returned ? " scan-card-value--returned" : ""}`}>
+              {returned ? "Battery returned" : duration}
+            </div>
           </div>
-        </div>
-      )}
-      <div className="scan-card-cta">
-        <img
-          className="scan-card-logo"
-          src="/assets/applogo.png"
-          alt="CUUB"
-          width={44}
-          height={44}
-        />
-        <GradientButton size="sm" label="Get the App" href={storeLink.href} onClick={onGetApp} />
+        )}
+        <button type="button" className="cuub-support-btn cuub-support-btn--inline" onClick={onSupport}>
+          Support
+        </button>
       </div>
-      </div>
+      {promo && <VenuePromo promo={promo} onDirections={() => onDirections(promo.locationId)} />}
     </div>
   );
 }
 
 /**
- * The venue the power bank was rented from, at the top of the scan card: its
- * Google photo under glass, its name and its latest alert (or a thank-you when
- * the host sent none this week). Every scan of a rented battery opens it.
+ * The venue the power bank was rented from, under the scan card, drawn like the
+ * app's mini promo card: the venue's Google photo under glass, the host's latest
+ * alert (or a thank-you naming the venue), and Directions. Every scan of a rented
+ * battery opens it.
  */
-function VenuePromo({ promo }: { promo: ScanPromo }) {
+function VenuePromo({ promo, onDirections }: { promo: ScanPromo; onDirections: () => void }) {
+  const message = promo.message ?? `Thanks for charging at ${promo.title}!`;
   return (
-    <div className="scan-promo" role="note" aria-label={`From ${promo.title}`}>
+    <div className="scan-promo" role="note" aria-label={`${promo.title}: ${message}`}>
       <div className="scan-promo-photo">
-        {promo.photoUrl ? <img src={promo.photoUrl} alt="" draggable={false} /> : null}
+        <div className="scan-promo-frame">
+          {promo.photoUrl ? <img src={promo.photoUrl} alt="" draggable={false} /> : null}
+        </div>
       </div>
-      <p className="scan-promo-message">
-        <strong>{promo.title}</strong>
-        {promo.message ? `: ${promo.message}` : ": thanks for charging with us!"}
-      </p>
+      <div className="scan-promo-body">
+        <p className="scan-promo-message">{message}</p>
+        <button type="button" className="scan-promo-directions" onClick={onDirections}>
+          Directions
+        </button>
+      </div>
     </div>
   );
 }

@@ -425,6 +425,16 @@ export function MapView({
     else showToast(LOCATION_UNAVAILABLE);
   }, [locationSheet, request, runLocationAction, showToast]);
 
+  // The scan promo's Directions: the venue's pin (a pin's id is its locationId).
+  const onPromoDirections = useCallback(
+    (locationId: string) => {
+      const station = stationsRef.current.find((candidate) => candidate.id === locationId);
+      if (station) openStation(station);
+      else showToast("That venue isn't on the map right now");
+    },
+    [openStation, showToast]
+  );
+
   const onSupport = useCallback(() => {
     window.location.href = buildSupportSmsUrl(supportPhone, stickerId);
   }, [supportPhone, stickerId]);
@@ -672,9 +682,17 @@ export function MapView({
     >
       <div ref={containerRef} className="cuub-map" id="map" />
 
-      {stickerId && <ScanModal stickerId={stickerId} onHeightChange={setScanHeight} />}
+      {stickerId && (
+        <ScanModal
+          stickerId={stickerId}
+          onHeightChange={setScanHeight}
+          onSupport={onSupport}
+          onDirections={onPromoDirections}
+        />
+      )}
 
-      {showSupport && (
+      {/* With the scan card up, Support sits in the card instead. */}
+      {showSupport && !(stickerId && scanHeight > 0) && (
         <SupportButton
           onClick={onSupport}
           style={scanHeight > 0 ? { top: scanHeight + 12 } : undefined}
