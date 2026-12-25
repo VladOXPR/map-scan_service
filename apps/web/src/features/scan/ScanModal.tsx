@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { BatteryData } from "@cuub/core";
+import type { BatteryData, ScanPromo } from "@cuub/core";
 import { GradientButton } from "@/components/GradientButton";
 import { trackGetApp, useStoreLink } from "@/features/app-links/useStoreLink";
 import { cuubClient } from "@/lib/cuubClient";
@@ -18,6 +18,7 @@ export function ScanModal({ stickerId, onHeightChange }: ScanModalProps) {
   const [battery, setBattery] = useState<BatteryData | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [returned, setReturned] = useState(false);
+  const [promo, setPromo] = useState<ScanPromo | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
   const storeLink = useStoreLink();
 
@@ -45,11 +46,16 @@ export function ScanModal({ stickerId, onHeightChange }: ScanModalProps) {
         if (!cancelled) setBattery(null);
       }
 
-      // Always create a visit so later Get App taps can mark it (POST …/app).
+      // Always create a visit so later Get App taps can mark it (POST …/app). The
+      // answer names the venue the power bank was rented from: its promo opens on top.
       if (!cancelled) {
-        cuubClient
-          .createScanRecord(stickerId, manufactureId, stickerType)
-          .catch((err) => console.error("Error creating scan record:", err));
+        try {
+          const scan = await cuubClient.createScanRecord(stickerId, manufactureId, stickerType);
+          const venue = (scan.data as { promo?: ScanPromo | null } | undefined)?.promo ?? null;
+          if (!cancelled) setPromo(venue);
+        } catch (err) {
+          console.error("Error creating scan record:", err);
+        }
       }
 
       if (!cancelled) {
@@ -93,7 +99,9 @@ export function ScanModal({ stickerId, onHeightChange }: ScanModalProps) {
   if (!visible) return null;
 
   return (
-    <div ref={cardRef} className={`scan-card${showDuration ? "" : " scan-card--promo"}`}>
+    <div ref={cardRef} className={`scan-card${showDuration ? "" : " scan-card--promo"}${promo ? " scan-card--venue" : ""}`}>
+      {promo && <VenuePromo promo={promo} />}
+      <div className="scan-card-row">
       {showDuration && (
         <div className="scan-card-stat">
           <div className="scan-card-label">Duration</div>
@@ -112,6 +120,26 @@ export function ScanModal({ stickerId, onHeightChange }: ScanModalProps) {
         />
         <GradientButton size="sm" label="Get the App" href={storeLink.href} onClick={onGetApp} />
       </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The venue the power bank was rented from, at the top of the scan card: its
+ * Google photo under glass, its name and its latest alert (or a thank-you when
+ * the host sent none this week). Every scan of a rented battery opens it.
+ */
+function VenuePromo({ promo }: { promo: ScanPromo }) {
+  return (
+    <div className="scan-promo" role="note" aria-label={`From ${promo.title}`}>
+      <div className="scan-promo-photo">
+        {promo.photoUrl ? <img src={promo.photoUrl} alt="" draggable={false} /> : null}
+      </div>
+      <p className="scan-promo-message">
+        <strong>{promo.title}</strong>
+        {promo.message ? `: ${promo.message}` : ": thanks for charging with us!"}
+      </p>
     </div>
   );
 }

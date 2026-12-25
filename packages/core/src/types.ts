@@ -51,6 +51,18 @@ export interface BatteryData {
   [key: string]: unknown;
 }
 
+/**
+ * The venue a scanned power bank was rented from, as the scan page's promo
+ * shows it: the venue's name, its latest alert from the past week (or none),
+ * and its Google photo (or none). Sent with each recorded scan.
+ */
+export interface ScanPromo {
+  locationId: string;
+  title: string;
+  message: string | null;
+  photoUrl: string | null;
+}
+
 export interface ApiEnvelope<T> {
   success: boolean;
   data?: T;

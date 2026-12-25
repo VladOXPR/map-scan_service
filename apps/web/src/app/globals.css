@@ -586,6 +586,85 @@ button {
   }
 }
 
+/* With the rental venue's promo on top, the card stacks: promo, then the row. */
+.scan-card--venue {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+}
+
+.scan-card-row {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.scan-card--promo .scan-card-row {
+  justify-content: center;
+}
+
+.scan-promo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 5px;
+  padding-right: 14px;
+  border-radius: 18px;
+  background: #111111;
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+}
+
+/* The venue's photo under glass, like the app's: a frosted bezel, a sheen, a bright edge. */
+.scan-promo-photo {
+  position: relative;
+  flex-shrink: 0;
+  width: 112px;
+  height: 70px;
+  border-radius: 12px;
+  padding: 3px;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-bottom-color: rgba(255, 255, 255, 0.1);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.45);
+}
+
+.scan-promo-photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 9px;
+  background: #1c1c1c;
+}
+
+.scan-promo-photo::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 9px;
+  pointer-events: none;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.38) 0%, rgba(255, 255, 255, 0.12) 30%, rgba(255, 255, 255, 0) 55%, rgba(255, 255, 255, 0.06) 100%);
+}
+
+.scan-promo-message {
+  margin: 0;
+  min-width: 0;
+  color: #fff;
+  font-size: 15px;
+  line-height: 19px;
+  font-weight: 500;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.scan-promo-message strong {
+  font-weight: 700;
+}
+
 .scan-card-stat {
   display: flex;
   flex-direction: column;
