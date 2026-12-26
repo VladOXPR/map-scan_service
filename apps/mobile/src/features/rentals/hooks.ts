@@ -5,16 +5,20 @@ import { ApiError, defaultUUID } from '@cuub/core';
 import { tracker } from '@/lib/analytics';
 import { useAuthStore } from '@/store/authStore';
 import { billingKey } from '@/features/billing/hooks';
-import { useLostPowerBankCheckout } from '@/features/billing/stripe';
+import { useLostPowerBankCheckout, useMemberRentalPayment } from '@/features/billing/stripe';
 import { recordLocationFix } from '@/features/location/fix';
 import { feedbackDueKey } from './useRentalFeedback';
 import {
   checkoutBuyout,
+  closeMemberCheckout,
   fetchActiveRental,
   fetchRental,
+  fetchRentals,
   fetchStationByCode,
+  openMemberCheckout,
   requestUnlock,
   type AppRental,
+  type MemberCheckout,
   type BuyoutCheckout,
   type StationByCode,
 } from './api';
@@ -39,6 +43,19 @@ export function useStationByCode(code: string | null) {
   });
 }
 
+export function rentalHistoryKey(userId: string | undefined) {
+  return ['rental-history', userId ?? 'signed-out'] as const;
+}
+
+export function useRentalHistory() {
+  const session = useAuthStore((s) => s.session);
+  return useQuery({
+    queryKey: rentalHistoryKey(session?.user.userId),
+    queryFn: () => fetchRentals(session!.token),
+    enabled: Boolean(session?.token),
+  });
+}
+
 function minutesBetween(from: string, to: string | null): number | undefined {
   if (!to) return undefined;
   const ms = new Date(to).getTime() - new Date(from).getTime();
@@ -47,7 +64,8 @@ function minutesBetween(from: string, to: string | null): number | undefined {
 
 /**
  * The signed-in person's open rental (map card). Polls quickly while the
- * cabinet is releasing, slowly while out, and notices the return.
+ * cabinet is releasing and every few seconds while out, so the return shows
+ * up even without the rental push (see `usePushNavigation`).
  */
 export function useActiveRental() {
   const session = useAuthStore((s) => s.session);
@@ -59,7 +77,7 @@ export function useActiveRental() {
     refetchInterval: (q) => {
       const rental = q.state.data;
       if (!rental) return 120_000;
-      return rental.status === 'PENDING_UNLOCK' ? 3_000 : 30_000;
+      return rental.status === 'PENDING_UNLOCK' ? 3_000 : 5_000;
     },
   });
 
@@ -78,6 +96,8 @@ export function useActiveRental() {
     previous.current = current;
     if (!session || !before || before.status !== 'ACTIVE') return;
     if (current && current.rentalId === before.rentalId) return;
+    void queryClient.invalidateQueries({ queryKey: feedbackDueKey(session.user.userId) });
+    void queryClient.invalidateQueries({ queryKey: billingKey(session.user.userId) });
     void (async () => {
       try {
         const final = await fetchRental(session.token, before.rentalId);
@@ -90,8 +110,6 @@ export function useActiveRental() {
       } catch {
         // The card already disappeared; the server has the return either way.
       }
-      void queryClient.invalidateQueries({ queryKey: billingKey(session.user.userId) });
-      void queryClient.invalidateQueries({ queryKey: feedbackDueKey(session.user.userId) });
     })();
   }, [current, queryClient, session]);
 
@@ -107,7 +125,9 @@ export type UnlockState =
   | { phase: 'releasing'; rental: AppRental }
   | { phase: 'released'; rental: AppRental }
   | { phase: 'failed'; reason: string; message: string }
-  | { phase: 'slow'; rental: AppRental };
+  | { phase: 'slow'; rental: AppRental }
+  /** No Pass: pay the member price (Apple Pay) before the unlock. The station shows the same price. */
+  | { phase: 'payment'; stationCode: string; checkout: MemberCheckout; paying: boolean; error: string | null };
 
 const FAILURE_COPY: Record<string, string> = {
   UNLOCK_FAILED: "The station couldn't release a power bank. Try again or pick another station.",
@@ -140,12 +160,16 @@ export function useUnlock(defaultCode?: string) {
     (stationCode: string) => {
       if (!session) return;
       void queryClient.invalidateQueries({ queryKey: activeRentalKey(session.user.userId) });
+      void queryClient.invalidateQueries({ queryKey: rentalHistoryKey(session.user.userId) });
       void queryClient.invalidateQueries({ queryKey: ['station-by-code', stationCode] });
     },
     [queryClient, session],
   );
 
-  const unlock = useCallback(async (code: string | undefined = defaultCode) => {
+  const payMember = useMemberRentalPayment();
+  const checkoutRef = useRef<MemberCheckout | null>(null);
+
+  const unlock = useCallback(async (code: string | undefined = defaultCode, paymentIntentId?: string) => {
     if (!session || !code) return;
     const stationCode = code;
     tracker.track('unlock_tapped', { stationCode });
@@ -156,8 +180,19 @@ export function useUnlock(defaultCode?: string) {
 
     let rental: AppRental;
     try {
-      rental = await requestUnlock(session.token, { stationCode, clientEventId: attemptId.current });
+      rental = await requestUnlock(session.token, { stationCode, clientEventId: attemptId.current, paymentIntentId });
     } catch (error) {
+      if (error instanceof ApiError && error.code === 'PAYMENT_REQUIRED' && !paymentIntentId) {
+        // No Pass: open the member checkout (the station switches to it too) and ask for Apple Pay.
+        try {
+          const checkout = await openMemberCheckout(session.token, { stationCode, clientEventId: attemptId.current });
+          checkoutRef.current = checkout;
+          setState({ phase: 'payment', stationCode, checkout, paying: false, error: null });
+          return;
+        } catch (openError) {
+          error = openError;
+        }
+      }
       const reason = error instanceof ApiError ? error.code ?? `http_${error.status}` : 'network';
       // A refusal is final for this attempt; a network error may retry the same id.
       if (error instanceof ApiError) attemptId.current = null;
@@ -208,8 +243,43 @@ export function useUnlock(defaultCode?: string) {
     });
   }, [defaultCode, refreshAfter, session]);
 
+  /** Pay here: Apple Pay for the open checkout, then the unlock with that payment. */
+  const pay = useCallback(
+    async (stationTitle: string | null = null) => {
+      const checkout = checkoutRef.current;
+      if (!checkout || state.phase !== 'payment') return;
+      const { stationCode } = state;
+      setState({ ...state, paying: true, error: null });
+      tracker.track('unlock_tapped', { stationCode });
+      const outcome = await payMember(checkout, stationTitle);
+      if (!alive.current) return;
+      if (outcome.result !== 'completed') {
+        setState({
+          phase: 'payment',
+          stationCode,
+          checkout,
+          paying: false,
+          error: outcome.result === 'canceled' ? null : outcome.message ?? "The payment didn't go through. Try again.",
+        });
+        return;
+      }
+      checkoutRef.current = null;
+      attemptId.current = null;
+      await unlock(stationCode, checkout.paymentIntentId);
+    },
+    [payMember, state, unlock],
+  );
+
+  /** Leaving the payment screen: releases the unused hold and the station goes back to its home screen. */
+  const cancelPayment = useCallback(() => {
+    const checkout = checkoutRef.current;
+    checkoutRef.current = null;
+    attemptId.current = null;
+    if (checkout && session) void closeMemberCheckout(session.token, checkout.paymentIntentId).catch(() => undefined);
+  }, [session]);
+
   const reset = useCallback(() => setState({ phase: 'idle' }), []);
-  return { state, unlock, reset };
+  return { state, unlock, pay, cancelPayment, reset };
 }
 
 const LOST_FEE_TIMEOUT_MS = 30_000;

@@ -2,14 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import {
-  Button,
-  EmptyState,
-  GradientButton,
-  LoadingState,
-  MembershipChip,
-  Text,
-} from '@/components/ui';
+import { Button, EmptyState, LoadingState, MembershipChip, Text } from '@/components/ui';
 import { unlockGate } from '@/features/auth/gate';
 import { membershipPath, stationPath, type PaywallTrigger } from '@/features/auth/routes';
 import { formatMoney, type Billing } from '@/features/billing/api';
@@ -172,7 +165,7 @@ export default function MembershipScreen() {
             <ActivityIndicator color={colors.muted} />
             <Text muted>Activating your Pass…</Text>
           </View>
-          <GradientButton label="Check again" loading={checking} onPress={() => void checkAgain()} />
+          <Button variant="blue" label="Check again" loading={checking} onPress={() => void checkAgain()} />
         </ScrollView>
       </View>
     );
@@ -236,7 +229,7 @@ export default function MembershipScreen() {
 
         {membership.active ? (
           <View style={{ gap: spacing[3] }}>
-            <GradientButton label={stationCode ? 'Back to station' : 'Done'} onPress={close} />
+            <Button variant="blue" label={stationCode ? 'Back to station' : 'Done'} onPress={close} />
             <Button
               label="Manage Pass"
               variant="ghost"
@@ -247,7 +240,7 @@ export default function MembershipScreen() {
         ) : plan ? (
           <View style={{ gap: spacing[3] }}>
             {paymentsSupported ? (
-              <GradientButton
+              <Button variant="blue"
                 label={
                   state.phase === 'error'
                     ? 'Try again'
@@ -269,8 +262,8 @@ export default function MembershipScreen() {
             ) : null}
             <Text variant="caption" muted>
               {`Renews every ${plan.interval} at ${formatMoney(plan.amountCents, plan.currency)} until you cancel. ` +
-                'Return your power bank to rent the next one. ' +
-                `If you lose it, pay the ${formatMoney(plan.buyoutCents, plan.currency)} lost power bank fee to keep unlocking.`}
+                'Return your power bank within a month to rent the next one. ' +
+                `If it isn't back by then, the ${formatMoney(plan.buyoutCents, plan.currency)} lost power bank fee is charged to your card.`}
             </Text>
           </View>
         ) : null}
@@ -291,7 +284,7 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: '#161616',
+    backgroundColor: colors.panel,
     borderWidth: 1,
     borderColor: colors.border,
     alignItems: 'center',
@@ -339,7 +332,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   stepNumber: {
-    color: '#4A5257',
+    color: colors.ink,
     fontSize: 17,
     lineHeight: 20,
     fontWeight: '800',

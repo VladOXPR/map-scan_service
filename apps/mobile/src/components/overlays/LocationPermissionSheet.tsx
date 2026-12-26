@@ -1,7 +1,6 @@
-import { Modal, StyleSheet, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Button, Text } from '@/components/ui';
-import { colors, radius, spacing } from '@/theme';
+import { StyleSheet, View } from 'react-native';
+import { Button, Text, BottomSheet } from '@/components/ui';
+import { spacing } from '@/theme';
 
 type LocationPermissionSheetProps = {
   visible: boolean;
@@ -14,25 +13,11 @@ export function LocationPermissionSheet({
   loading = false,
   onContinue,
 }: LocationPermissionSheetProps) {
-  const insets = useSafeAreaInsets();
 
   return (
-    <Modal
-      visible={visible}
-      animationType="fade"
-      transparent
-      onRequestClose={() => {
+    <BottomSheet visible={visible} onClose={() => {
         if (!loading) onContinue();
-      }}
-    >
-      <View style={styles.root}>
-        <View style={styles.backdrop} />
-        <View
-          style={[
-            styles.sheet,
-            { paddingBottom: Math.max(insets.bottom, spacing[5]) },
-          ]}
-        >
+      }} backdropCloses={false}>
           <Text variant="title" style={styles.title}>
             Share your location
           </Text>
@@ -50,31 +35,11 @@ export function LocationPermissionSheet({
               onPress={onContinue}
             />
           </View>
-        </View>
-      </View>
-    </Modal>
+    </BottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    justifyContent: 'flex-end',
-    backgroundColor: 'rgba(0,0,0,0.55)',
-  },
-  backdrop: {
-    ...StyleSheet.absoluteFill,
-  },
-  sheet: {
-    backgroundColor: '#161616',
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
-    paddingHorizontal: spacing[5],
-    paddingTop: spacing[5],
-    gap: spacing[3],
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-  },
   title: {
     marginBottom: spacing[1],
   },

@@ -1,21 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Linking, StyleSheet, View } from 'react-native';
+import { Alert, Linking, StyleSheet, View, useWindowDimensions } from 'react-native';
 import BottomSheet from '@gorhom/bottom-sheet';
 import { useIsFocused, useRouter, type Href } from 'expo-router';
 import { StationMap } from '@/components/map/StationMap';
 import type { CameraFitRequest } from '@/components/map/StationMap';
 import { StationBottomSheet } from '@/components/sheets/StationBottomSheet';
+import { ReturnBottomSheet, type ReturnOption } from '@/components/sheets/ReturnBottomSheet';
 import { AccountModal } from '@/components/overlays/AccountModal';
 import { CreateAccountSheet } from '@/components/overlays/CreateAccountSheet';
 import { LocationPermissionSheet } from '@/components/overlays/LocationPermissionSheet';
 import { MapTopBlur } from '@/components/overlays/MapTopBlur';
 import { RentalFeedbackSheet } from '@/components/overlays/RentalFeedbackSheet';
 import { ReturnAlertsSheet } from '@/components/overlays/ReturnAlertsSheet';
+import { VenueOptInSheet } from '@/components/overlays/VenueOptInSheet';
+import { VenueTextsSection } from '@/components/overlays/VenueTextsSection';
+import { useAnswerVenueOptIn, useVenueOptIns } from '@/features/venueOptIn/hooks';
 import { WelcomeOverlay } from '@/components/overlays/WelcomeOverlay';
+import { GiftCelebration } from '@/features/gift/GiftCelebration';
+import { usePendingGift } from '@/features/gift/hooks';
 import {
   EnableLocationButton,
-  FindChargerBar,
   ProfileButton,
+  RentalBar,
   SupportButton,
   tileParam,
   UnlockBar,
@@ -43,17 +49,31 @@ import { getSupportPhoneE164 } from '@/lib/config';
 import { useAuthStore } from '@/store/authStore';
 import { useAccountPromptStore } from '@/store/accountPromptStore';
 import { useMapStore } from '@/store/mapStore';
+import { PROMO_MAX_AGE_MS, promoIsFresh, usePromoStore, type VenuePromo } from '@/features/marketing/promoStore';
+import { PROMO_MESSAGE_TEXT } from '@/components/sheets/panelSize';
+import { PromoMiniCard } from '@/components/marketing/PromoMiniCard';
 import { useWelcomeStore } from '@/store/welcomeStore';
-import { distanceMiles, formatDistance } from '@/lib/distance';
+import type { WelcomeVariant } from '@/types/auth';
+import { distanceMiles } from '@/lib/distance';
+import { useWalkingMinutes } from '@/features/map/walking';
 import type { Coordinates, Station } from '@/types/station';
 import { colors, spacing } from '@/theme';
 
 /** Farther than this (about 40 minutes on foot), an open station gets no walking route or time. */
 const WALK_ROUTE_MAX_MILES = 2;
+/**
+ * Right after signing up, a station this close (about 100 m) is almost surely the one
+ * whose QR sent them to the App Store: its panel opens by itself (2026-12-22).
+ */
+const ARRIVAL_STATION_MILES = 0.06;
+const ARRIVAL_OPEN_DELAY_MS = 700;
 
 export default function HomeScreen() {
   const router = useRouter();
   const sheetRef = useRef<BottomSheet>(null);
+  const returnSheetRef = useRef<BottomSheet>(null);
+  const [returnSheetIndex, setReturnSheetIndex] = useState(-1);
+  const [returnTargetId, setReturnTargetId] = useState<string | null>(null);
   const didAutoPromptRef = useRef(false);
   const session = useAuthStore((s) => s.session);
   const signOut = useAuthStore((s) => s.signOut);
@@ -68,7 +88,9 @@ export default function HomeScreen() {
   const [locationRequesting, setLocationRequesting] = useState(false);
   const [accountPromptOpen, setAccountPromptOpen] = useState(false);
   const [welcomeVisible, setWelcomeVisible] = useState(false);
-  const [welcomeVariant, setWelcomeVariant] = useState<'new' | 'back'>('new');
+  const [welcomeVariant, setWelcomeVariant] = useState<WelcomeVariant>('new');
+  /** A Pass CUUB gifted to this number: "Merry Christmas!" with confetti, before anything else on the map. */
+  const { gift, dismiss: dismissGift } = usePendingGift();
   /** Pin highlight — cleared as soon as the sheet starts closing. */
   const [pinSelectedId, setPinSelectedId] = useState<string | null>(null);
   const [cameraFit, setCameraFit] = useState<CameraFitRequest | null>(null);
@@ -90,19 +112,28 @@ export default function HomeScreen() {
     loadCurrentPosition,
   } = useLocationPermission();
   const focused = useIsFocused();
+  const giftOpen = Boolean(gift && focused);
   const returnAlerts = useReturnAlerts(activeRental, Boolean(session), requestPermission);
   const [returnAlertsBusy, setReturnAlertsBusy] = useState(false);
   const powerBankOut = Boolean(session) && activeRental?.status === 'ACTIVE';
   const feedback = useRentalFeedback();
   const phoneBattery = usePhoneBattery(Boolean(session && activeRental));
+  // The venue perks question, once per venue while its power bank is out (2026-12-21).
+  const venueOptIns = useVenueOptIns(powerBankOut ? activeRental?.rentalId ?? null : null);
+  const answerVenueOptIn = useAnswerVenueOptIn();
+  const [venueOptInLater, setVenueOptInLater] = useState<string | null>(null);
+  const [stoppingVenue, setStoppingVenue] = useState<string | null>(null);
+  const venuePrompt = venueOptIns.data?.prompt ?? null;
 
   const selectedStation = useMapStore((s) => s.selectedStation);
   const sheetIndex = useMapStore((s) => s.sheetIndex);
   const selectStation = useMapStore((s) => s.selectStation);
   const clearSelection = useMapStore((s) => s.clearSelection);
+  const promo = usePromoStore((s) => s.promo);
+  const promoShown = usePromoStore((s) => s.shown);
   const setSheetIndex = useMapStore((s) => s.setSheetIndex);
 
-  const sheetOpen = sheetIndex >= 0;
+  const sheetOpen = sheetIndex >= 0 || returnSheetIndex >= 0;
   const mapLoadTrackedRef = useRef(false);
 
   useEffect(() => {
@@ -127,11 +158,17 @@ export default function HomeScreen() {
 
   // Sign-up can end on the membership paywall over the map; the welcome waits until the map is in front.
   useEffect(() => {
-    if (!welcomePending || !focused) return;
+    if (!welcomePending || !focused || gift) return;
     setWelcomeVariant(welcomePending);
     setWelcomeVisible(true);
     clearWelcome();
-  }, [welcomePending, focused, clearWelcome]);
+  }, [welcomePending, focused, clearWelcome, gift]);
+
+  /** Set by a new sign-up's welcome; the nearest station's panel opens once the map has a location. */
+  const arrivalLookupRef = useRef(false);
+  useEffect(() => {
+    if (welcomePending === 'new') arrivalLookupRef.current = true;
+  }, [welcomePending]);
 
   const onWelcomeFinished = useCallback(() => {
     setWelcomeVisible(false);
@@ -162,7 +199,8 @@ export default function HomeScreen() {
         !didAutoPromptRef.current &&
         status === 'undetermined' &&
         !welcomeVisible &&
-        !welcomePending
+        !welcomePending &&
+        !giftOpen
       ) {
         didAutoPromptRef.current = true;
         setLocationSheetOpen(true);
@@ -171,7 +209,7 @@ export default function HomeScreen() {
     return () => {
       cancelled = true;
     };
-  }, [refreshPermission, loadCurrentPosition, welcomeVisible, welcomePending]);
+  }, [refreshPermission, loadCurrentPosition, welcomeVisible, welcomePending, giftOpen]);
 
   // Optional account prompt after location is settled — never blocks the map.
   useEffect(() => {
@@ -206,18 +244,35 @@ export default function HomeScreen() {
     )[0];
   }, [coords, stations]);
 
-  const nearestReturn = useMemo(() => {
-    if (!powerBankOut) return null;
+  /** The two closest stations with an open slot, while a power bank is out. */
+  const returnStations = useMemo(() => {
+    if (!powerBankOut) return [];
     const candidates = stations.filter(
       (s) => s.locationInactive !== true && s.online !== false && (s.openSlots ?? 0) > 0,
     );
-    if (!candidates.length) return null;
-    if (!coords) return candidates[0];
-    return [...candidates].sort((a, b) => distanceMiles(coords, a) - distanceMiles(coords, b))[0];
+    if (!coords) return candidates.slice(0, 2);
+    return [...candidates]
+      .sort((a, b) => distanceMiles(coords, a) - distanceMiles(coords, b))
+      .slice(0, 2);
   }, [coords, powerBankOut, stations]);
+  const returnWalkMinutes = useWalkingMinutes(
+    permission === 'granted' ? coords : null,
+    returnStations,
+  );
+  const returnOptions = useMemo<ReturnOption[]>(
+    () =>
+      returnStations.map((station, i) => ({
+        station,
+        miles: coords ? distanceMiles(coords, station) : null,
+        walkMinutes: returnWalkMinutes[i] ?? null,
+      })),
+    [coords, returnStations, returnWalkMinutes],
+  );
+  const returnTarget =
+    returnStations.find((s) => s.id === returnTargetId) ?? returnStations[0] ?? null;
 
-  /** A return slot while a power bank is out, otherwise a charger: the standing route and the Return button lead here. */
-  const barStation = powerBankOut ? nearestReturn : nearestStation;
+  /** A return slot while a power bank is out, otherwise a charger: the standing route leads here. */
+  const barStation = powerBankOut ? returnTarget : nearestStation;
   /** An open station within walking distance gets the route; with none open, the standing one. */
   const routeStation = selectedStation
     ? coords &&
@@ -250,6 +305,7 @@ export default function HomeScreen() {
         { locationId: station.locationId },
       );
       // Sheet first — identical path for map MarkerView + Nearest button.
+      returnSheetRef.current?.close();
       sheetRef.current?.snapToIndex(0);
       selectStation(station);
       setPinSelectedId(station.id);
@@ -290,12 +346,129 @@ export default function HomeScreen() {
     [coords, selectStation],
   );
 
+  const openStationRef = useRef(openStation);
+  openStationRef.current = openStation;
+  const arrivalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (arrivalTimerRef.current) clearTimeout(arrivalTimerRef.current);
+  }, []);
+
+  // A new sign-up standing at a station: open that venue's panel, once, after the welcome and location steps.
+  useEffect(() => {
+    if (!arrivalLookupRef.current || welcomeVisible || welcomePending || locationSheetOpen) return;
+    if (!coords || !stations.length) return;
+    arrivalLookupRef.current = false;
+    if (activeRental || useMapStore.getState().selectedStation) return;
+    const here = stations
+      .filter((station) => station.locationInactive !== true)
+      .sort((a, b) => distanceMiles(coords, a) - distanceMiles(coords, b))[0];
+    if (!here || distanceMiles(coords, here) > ARRIVAL_STATION_MILES) return;
+    // Opened a beat after the welcome and the map's first frame; sooner, the sheet drops it.
+    arrivalTimerRef.current = setTimeout(() => {
+      if (!useMapStore.getState().selectedStation) openStationRef.current(here);
+    }, ARRIVAL_OPEN_DELAY_MS);
+  }, [activeRental, coords, locationSheetOpen, stations, welcomePending, welcomeVisible]);
+
+  // A host's notification was tapped: open that venue's panel, with the route if it is in walking range.
+  const promoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (promoTimerRef.current) clearTimeout(promoTimerRef.current);
+  }, []);
+  /** The venue's pin, or a stand-in for a venue that isn't on the map (a test venue): no pin or route. */
+  const promoVenue = useCallback(
+    (p: VenuePromo): Station =>
+      stations.find((station) => station.locationId === p.locationId) ?? {
+        id: `venue:${p.locationId}`,
+        locationId: p.locationId,
+        name: p.venueName,
+        address: '',
+        latitude: Number.NaN,
+        longitude: Number.NaN,
+        batteriesAvailable: 0,
+        locationInactive: true,
+        status: 'closed',
+        hours: '',
+      },
+    [stations],
+  );
+  // The host's panel is sized to its message, so it switches to that size a moment before it opens:
+  // changing the sheet's height as it opens drops it off screen.
+  const { width: windowWidth } = useWindowDimensions();
+  const [promoMode, setPromoMode] = useState(false);
+  const [promoLines, setPromoLines] = useState(2);
+  const openPromoPanel = useCallback(
+    (p: VenuePromo) => {
+      setPromoMode(true);
+      setTimeout(() => {
+        const venue = promoVenue(p);
+        if (Number.isFinite(venue.latitude)) {
+          openStationRef.current(venue);
+          return;
+        }
+        sheetRef.current?.snapToIndex(0);
+        selectStation(venue);
+      }, 80);
+    },
+    [promoVenue, selectStation],
+  );
+  useEffect(() => {
+    if (!promo || promoShown || welcomeVisible || welcomePending || locationSheetOpen || giftOpen) return;
+    if (!stations.length) return;
+    usePromoStore.getState().markShown();
+    // A beat after the map's first frame, as for the arrival panel; sooner, the sheet drops it.
+    promoTimerRef.current = setTimeout(() => openPromoPanel(promo), ARRIVAL_OPEN_DELAY_MS);
+  }, [giftOpen, locationSheetOpen, openPromoPanel, promo, promoShown, stations.length, welcomePending, welcomeVisible]);
+
+  // After renting in the app, once the venue perks question is answered or put off, the map
+  // shows the rental venue's promo as the mini card at the top (once per rental), and logs it:
+  // the host counts it as an impression. Its message is the host's latest alert this week, or a thanks.
+  const rentalPromoFor = usePromoStore((s) => s.rentalPromoFor);
+  const optInSettled =
+    (venueOptIns.isFetched || venueOptIns.isError) &&
+    (!venuePrompt || venueOptInLater === venuePrompt.rentalId);
+  useEffect(() => {
+    if (!powerBankOut || !activeRental) return;
+    const locationId = activeRental.startLocationId;
+    if (!locationId || rentalPromoFor === activeRental.rentalId) return;
+    if (!optInSettled || !focused || welcomeVisible || returnAlerts.promptVisible) return;
+    const venue = stations.find((station) => station.locationId === locationId);
+    const venueName = venue?.name ?? activeRental.startTitle ?? 'this venue';
+    usePromoStore.getState().showForRental(activeRental.rentalId, {
+      locationId,
+      venueName,
+      message: venue?.promo?.message ?? `Thanks for charging at ${venueName}!`,
+      sentAt: Date.now(),
+    });
+    tracker.track('venue_promo_shown', { source: 'rental', hasAlert: Boolean(venue?.promo) }, { locationId });
+  }, [activeRental, focused, optInSettled, powerBankOut, rentalPromoFor, returnAlerts.promptVisible, stations, welcomeVisible]);
+
+  // Once its panel is closed, the notification stays at the top of the map as a small card
+  // until the promotion ends.
+  const promoPanelOpen = Boolean(promoMode && promo && selectedStation?.locationId === promo.locationId);
+  const showPromoCard = Boolean(promoIsFresh(promo) && promoShown && !promoPanelOpen && !welcomeVisible);
+  // Another pin tapped while the host's panel is open: back to the station panel.
+  useEffect(() => {
+    if (promoMode && selectedStation && selectedStation.locationId !== promo?.locationId) setPromoMode(false);
+  }, [promo?.locationId, promoMode, selectedStation]);
+  // The card leaves once the notification is an hour old, open app or not.
+  useEffect(() => {
+    if (!promo) return;
+    const left = promo.sentAt + PROMO_MAX_AGE_MS - Date.now();
+    if (left <= 0) {
+      usePromoStore.getState().clear();
+      return;
+    }
+    const timer = setTimeout(() => usePromoStore.getState().clear(), left);
+    return () => clearTimeout(timer);
+  }, [promo]);
+
   const onDeselect = useCallback(() => {
     setCameraFit(null);
     setPinSelectedId(null);
     setSheetIndex(-1);
     clearSelection();
     sheetRef.current?.close();
+    returnSheetRef.current?.close();
   }, [clearSelection, setSheetIndex]);
 
   const onSheetAnimate = useCallback(
@@ -322,37 +495,59 @@ export default function HomeScreen() {
     [clearSelection, setSheetIndex],
   );
 
-  const nearestDistanceLabel = useMemo(() => {
-    if (!barStation || !coords) return null;
-    const miles = distanceMiles(coords, {
-      latitude: barStation.latitude,
-      longitude: barStation.longitude,
-    });
-    if (miles < 0.1) return formatDistance(miles);
-    return `${miles.toFixed(1)} mi`;
-  }, [coords, barStation]);
-
-  const onFindNearest = () => {
-    void recordLocationFix('find_nearest');
-    const target = powerBankOut ? 'return' : 'charger';
-    if (!barStation) {
-      tracker.track('find_nearest_blocked', { target, reason: stations.length ? 'none_online' : 'no_stations' });
-      return;
-    }
-    tracker.track('find_nearest_tapped', { target, locationShared: permission === 'granted' });
-    cameraFitToken.current += 1;
-    const to: Coordinates = {
-      latitude: barStation.latitude,
-      longitude: barStation.longitude,
-    };
-    openStation(barStation, {
-      cameraFit: {
+  const fitReturnTarget = useCallback(
+    (station: Station | null) => {
+      if (!station) return;
+      cameraFitToken.current += 1;
+      setCameraTarget(null);
+      setCameraFit({
         token: cameraFitToken.current,
         from: coords,
-        to,
-      },
-    });
+        to: { latitude: station.latitude, longitude: station.longitude },
+      });
+    },
+    [coords],
+  );
+
+  const onOpenReturnSheet = () => {
+    void recordLocationFix('find_nearest');
+    if (returnStations.length) {
+      tracker.track('find_nearest_tapped', { target: 'return', locationShared: permission === 'granted' });
+    } else {
+      tracker.track('find_nearest_blocked', {
+        target: 'return',
+        reason: stations.length ? 'none_online' : 'no_stations',
+      });
+    }
+    const first = returnStations[0] ?? null;
+    setReturnTargetId(first?.id ?? null);
+    returnSheetRef.current?.snapToIndex(0);
+    fitReturnTarget(first);
   };
+
+  const onSelectReturn = (station: Station) => {
+    setReturnTargetId(station.id);
+    fitReturnTarget(station);
+  };
+
+  const onReturnSheetChange = useCallback((index: number) => {
+    setReturnSheetIndex(index);
+    // A pin tap closes this sheet on its way to the station sheet; keep that station's framing.
+    if (index < 0 && !useMapStore.getState().selectedStation) setCameraFit(null);
+  }, []);
+
+  // The sheets mount closed; a selection left in the store by an earlier map would hide the chrome with nothing open.
+  useEffect(() => {
+    useMapStore.getState().clearSelection();
+  }, []);
+
+  const wasOut = useRef(powerBankOut);
+  useEffect(() => {
+    if (!powerBankOut) returnSheetRef.current?.close();
+    // A new rental lands on the map with its rental bar, not on the station it was scanned from.
+    else if (!wasOut.current) onDeselect();
+    wasOut.current = powerBankOut;
+  }, [onDeselect, powerBankOut]);
 
   const onScanPress = (tile: TileFrame | null) => {
     router.push({
@@ -425,6 +620,7 @@ export default function HomeScreen() {
   const onLogout = async () => {
     setAccountOpen(false);
     await signOut();
+    router.replace({ pathname: '/(auth)/phone', params: { entry: 'logout' } });
   };
 
   const onDeleteAccount = async () => {
@@ -474,7 +670,9 @@ export default function HomeScreen() {
   };
 
   const onDirections = (station: Station) => {
-    const url = `https://maps.apple.com/?daddr=${station.latitude},${station.longitude}`;
+    const url = Number.isFinite(station.latitude)
+      ? `https://maps.apple.com/?daddr=${station.latitude},${station.longitude}`
+      : `https://maps.apple.com/?q=${encodeURIComponent(station.name)}`;
     const where = { locationId: station.locationId };
     tracker.track('directions_tapped', {}, where);
     Alert.alert(station.name, 'Open directions to this station?', [
@@ -559,19 +757,22 @@ export default function HomeScreen() {
           <ProfileButton onPress={onOpenAccount} />
           <SupportButton onPress={onSupport} />
           <EnableLocationButton locationShared={locationShared} onPress={onLocatePress} />
-          {powerBankOut ? (
-            <FindChargerBar onPress={onFindNearest} label="Return" distanceLabel={nearestDistanceLabel} />
+          {powerBankOut && activeRental ? (
+            <RentalBar startedAt={activeRental.startedAt} onPress={onOpenReturnSheet} />
           ) : (
             <UnlockBar onPress={onScanPress} />
           )}
         </>
       ) : null}
 
+
       <WelcomeOverlay
         visible={welcomeVisible}
         variant={welcomeVariant}
         onFinished={onWelcomeFinished}
       />
+
+      {giftOpen && gift ? <GiftCelebration gift={gift} onDone={dismissGift} /> : null}
 
       <LocationPermissionSheet
         visible={locationSheetOpen}
@@ -598,6 +799,44 @@ export default function HomeScreen() {
         onNotNow={() => {
           void returnAlerts.turnOff();
         }}
+      />
+
+      <VenueOptInSheet
+        prompt={venuePrompt}
+        visible={
+          Boolean(venuePrompt) &&
+          powerBankOut &&
+          venueOptInLater !== venuePrompt?.rentalId &&
+          !returnAlerts.promptVisible &&
+          focused &&
+          !sheetOpen &&
+          !welcomeVisible &&
+          !locationSheetOpen &&
+          !accountPromptOpen &&
+          !accountOpen
+        }
+        saving={answerVenueOptIn.isPending}
+        error={answerVenueOptIn.isError ? 'Couldn’t save that. Try again.' : null}
+        onDone={(interests) => {
+          if (!venuePrompt) return;
+          // At least one interest picked is the yes; none is a "not now", asked again next rental.
+          answerVenueOptIn.mutate(
+            interests.length > 0
+              ? {
+                  action: 'OPT_IN',
+                  locationId: venuePrompt.locationId,
+                  consentVersion: venuePrompt.consentVersion,
+                  interests,
+                  rentalId: venuePrompt.rentalId,
+                }
+              : { action: 'DECLINED', locationId: venuePrompt.locationId, rentalId: venuePrompt.rentalId },
+            {
+              // The wording changed since it was shown: fetch the new words and ask again.
+              onError: () => void venueOptIns.refetch(),
+            },
+          );
+        }}
+        onLater={() => setVenueOptInLater(venuePrompt?.rentalId ?? null)}
       />
 
       <RentalFeedbackSheet
@@ -642,6 +881,23 @@ export default function HomeScreen() {
                   : profileHref({ trigger: 'account', next: membershipPath({ trigger: 'account' }) })) as Href,
               );
             }}
+            onViewHistory={() => {
+              setAccountOpen(false);
+              router.push('/history' as Href);
+            }}
+          />
+        }
+        venueTexts={
+          <VenueTextsSection
+            venues={venueOptIns.data?.venues ?? []}
+            stopping={stoppingVenue}
+            onStop={(locationId) => {
+              setStoppingVenue(locationId);
+              answerVenueOptIn.mutate(
+                { action: 'OPT_OUT', locationId },
+                { onSettled: () => setStoppingVenue(null) },
+              );
+            }}
           />
         }
         deleting={deletingAccount}
@@ -655,15 +911,56 @@ export default function HomeScreen() {
         }}
       />
 
+      {promo ? (
+        // Counts the message's lines at the panel's width, so the panel opens at the right height.
+        <Text
+          pointerEvents="none"
+          style={[PROMO_MESSAGE_TEXT, styles.promoMeasure, { width: windowWidth - 40 }]}
+          onTextLayout={(e) => setPromoLines(e.nativeEvent.lines.length)}
+        >
+          {promo.message}
+        </Text>
+      ) : null}
+
+      {showPromoCard && promo ? (
+        <PromoMiniCard
+          promo={promo}
+          onMap={Number.isFinite(promoVenue(promo).latitude)}
+          onOpen={() => openPromoPanel(promo)}
+          onDirections={() => onDirections(promoVenue(promo))}
+        />
+      ) : null}
+
       <StationBottomSheet
         ref={sheetRef}
         station={selectedStation}
         userCoords={coords}
-        onClose={clearSelection}
+        promo={promoPanelOpen ? promo : null}
+        promoLines={promoLines}
+        onClose={() => {
+          setPromoMode(false);
+          clearSelection();
+        }}
         onChangeIndex={onSheetChange}
         onAnimate={onSheetAnimate}
         onDirections={onDirections}
         onScan={onScanPress}
+        rentalStartedAt={powerBankOut ? activeRental?.startedAt : null}
+        onRentalPress={() => {
+          sheetRef.current?.close();
+          onOpenReturnSheet();
+        }}
+      />
+
+      <ReturnBottomSheet
+        ref={returnSheetRef}
+        rental={activeRental ?? null}
+        options={returnOptions}
+        selectedId={returnTarget?.id ?? null}
+        onSelect={onSelectReturn}
+        onDirections={onDirections}
+        onChangeIndex={onReturnSheetChange}
+        onAnimate={(_from, to) => setReturnSheetIndex(to)}
       />
 
       <ChargingGlow visible={powerBankOut && phoneBattery.pluggedIn} />
@@ -672,6 +969,12 @@ export default function HomeScreen() {
 }
 
 const styles = StyleSheet.create({
+  promoMeasure: {
+    position: 'absolute',
+    left: -10000,
+    top: 0,
+    opacity: 0,
+  },
   emptyBanner: {
     position: 'absolute',
     left: spacing[5],

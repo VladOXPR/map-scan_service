@@ -12,12 +12,11 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { Button, GradientButton, Text } from '@/components/ui';
+import { Button, Text, BLUE_GRADIENT } from '@/components/ui';
 import { colors, motion, radius, spacing } from '@/theme';
 import { formatMoney, type Membership } from './api';
 
 const BADGE = 112;
-const GRADIENT = ['#22B0F6', '#1F68E0'] as const;
 const GLOW = '#2A8CF0';
 
 function paidWith(card: Membership['card']): string | null {
@@ -71,7 +70,7 @@ function CheckBadge() {
     <View style={styles.badgeWrap}>
       <Animated.View style={[styles.ring, ringStyle]} />
       <Animated.View style={[styles.badge, badgeStyle]}>
-        <LinearGradient colors={[...GRADIENT]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.badgeFill}>
+        <LinearGradient colors={[...BLUE_GRADIENT]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.badgeFill}>
           <Animated.View style={[styles.check, checkStyle]} />
         </LinearGradient>
       </Animated.View>
@@ -124,7 +123,7 @@ export function PassActivated({ membership, primaryLabel, onPrimary, onDone }: P
       </Animated.View>
 
       <Animated.View entering={FadeInDown.delay(750).duration(motion.slow)} style={styles.actions}>
-        <GradientButton label={primaryLabel} onPress={onPrimary} />
+        <Button variant="blue" label={primaryLabel} onPress={onPrimary} />
         <Button label="Done" variant="ghost" onPress={onDone} />
       </Animated.View>
     </View>

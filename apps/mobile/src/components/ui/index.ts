@@ -1,10 +1,9 @@
 export * from './Button';
-export * from './GradientButton';
 export * from './Text';
 export * from './TextInput';
 export * from './OtpInput';
 export * from './Header';
-export * from './Card';
+export * from './Chip';
 export * from './LoadingState';
 export * from './EmptyState';
 export * from './Screen';
@@ -12,3 +11,4 @@ export * from './MembershipChip';
 export * from './BatteryIcon';
 export * from './QrTapIcon';
 export * from './WheelPicker';
+export * from './BottomSheet';

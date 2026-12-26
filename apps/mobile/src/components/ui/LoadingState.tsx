@@ -1,3 +1,4 @@
+import { colors } from '@/theme';
 import { useEffect } from 'react';
 import { View } from 'react-native';
 import Animated, {
@@ -41,7 +42,7 @@ export function LoadingState(_props: LoadingStateProps) {
         flex: 1,
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: '#161616',
+        backgroundColor: colors.panel,
       }}
     >
       <View

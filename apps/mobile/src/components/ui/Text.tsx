@@ -3,6 +3,9 @@ import { colors, typography } from '@/theme';
 
 type Variant = keyof typeof typography;
 
+/** The station's typeface (TT Hoves Bold, loaded in the root layout), for station-style titles. */
+export const stationFont = { fontFamily: 'TTHoves-Bold', fontWeight: 'normal' } as const;
+
 export type AppTextProps = RNTextProps & {
   variant?: Variant;
   muted?: boolean;

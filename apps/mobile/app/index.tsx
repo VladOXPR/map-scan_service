@@ -9,7 +9,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useAuthStore } from '@/store/authStore';
 import { useLocationStore } from '@/store/locationStore';
-import { motion } from '@/theme';
+import { colors, motion } from '@/theme';
 
 const splashLogo = require('../assets/branding/splash_icon.png');
 
@@ -38,7 +38,7 @@ export default function SplashGate() {
       <View
         style={{
           flex: 1,
-          backgroundColor: '#161616',
+          backgroundColor: colors.panel,
           alignItems: 'center',
           justifyContent: 'center',
         }}

@@ -1,27 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  TextInput,
-  View,
-  useWindowDimensions,
-} from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Button, Text } from '@/components/ui';
+import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Button, Chip, Text, BottomSheet } from '@/components/ui';
 import type { AppRental } from '@/features/rentals/api';
-import {
-  FEEDBACK_COMMENT_MAX,
-  FEEDBACK_ISSUES,
-  FEEDBACK_PURPOSES,
-  LOW_RATING,
-  type FeedbackAnswers,
-  type FeedbackIssue,
-  type FeedbackPurpose,
-} from '@/features/rentals/feedback';
+import { FEEDBACK_COMMENT_MAX, FEEDBACK_ISSUES, FEEDBACK_PURPOSES, LOW_RATING, type FeedbackAnswers, type FeedbackIssue, type FeedbackPurpose } from '@/features/rentals/feedback';
 import { colors, radius, spacing } from '@/theme';
 
 const STARS = [1, 2, 3, 4, 5] as const;
@@ -60,29 +41,8 @@ function whenLabel(rental: AppRental): string {
   return `${date}, ${timeLabel(rental.startedAt)} – ${timeLabel(rental.endedAt)} · ${durationLabel(rental.startedAt, rental.endedAt)}`;
 }
 
-function Chip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      onPress={onPress}
-      style={[styles.chip, selected && styles.chipSelected]}
-    >
-      <Text
-        variant="caption"
-        color={selected ? colors.black : colors.text}
-        style={[styles.chipLabel, selected && styles.chipLabelSelected]}
-      >
-        {label}
-      </Text>
-    </Pressable>
-  );
-}
-
 /** Asked once a power bank is back: stars, then why they needed a charge, then what went wrong after a low rating. */
 export function RentalFeedbackSheet({ rental, visible, onSubmit, onClose }: RentalFeedbackSheetProps) {
-  const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
   const [rating, setRating] = useState(0);
   const [purpose, setPurpose] = useState<FeedbackPurpose | null>(null);
   const [issues, setIssues] = useState<FeedbackIssue[]>([]);
@@ -139,10 +99,7 @@ export function RentalFeedbackSheet({ rental, visible, onSubmit, onClose }: Rent
   };
 
   return (
-    <Modal visible={visible} animationType="fade" transparent onRequestClose={dismiss}>
-      <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <Pressable style={styles.backdrop} onPress={dismiss} />
-        <View style={[styles.sheet, { maxHeight: height * 0.88, paddingBottom: Math.max(insets.bottom, spacing[5]) }]}>
+    <BottomSheet visible={visible} onClose={dismiss} keyboard tall style={styles.flush}>
           {phase === 'thanks' ? (
             <View style={styles.thanks}>
               <Text variant="title" center>
@@ -259,27 +216,16 @@ export function RentalFeedbackSheet({ rental, visible, onSubmit, onClose }: Rent
               />
             </ScrollView>
           )}
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+    </BottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    justifyContent: 'flex-end',
-    backgroundColor: 'rgba(0,0,0,0.55)',
-  },
-  backdrop: {
-    ...StyleSheet.absoluteFill,
-  },
-  sheet: {
-    backgroundColor: '#161616',
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
+  /** The content pads itself inside its scroll view. */
+  flush: {
+    paddingHorizontal: 0,
+    paddingTop: 0,
+    gap: 0,
   },
   content: {
     paddingHorizontal: spacing[5],
@@ -322,24 +268,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: spacing[2],
-  },
-  chip: {
-    paddingHorizontal: spacing[4],
-    paddingVertical: spacing[2],
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  chipSelected: {
-    backgroundColor: '#BBBBBB',
-    borderColor: '#DADADA',
-  },
-  chipLabel: {
-    fontWeight: '600',
-  },
-  chipLabelSelected: {
-    fontWeight: '700',
   },
   comment: {
     minHeight: 84,

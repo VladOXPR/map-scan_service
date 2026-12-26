@@ -12,10 +12,11 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import * as SplashScreen from 'expo-splash-screen';
+import { useFonts } from 'expo-font';
 import { EmptyState } from '@/components/ui';
 import { useAnalyticsLifecycle } from '@/features/analytics/useAnalyticsLifecycle';
 import { BillingProvider } from '@/features/billing/stripe';
-import { useUpdateChecks } from '@/features/updates/useUpdateChecks';
+import { useLaunchUpdate, useUpdateChecks } from '@/features/updates/useUpdateChecks';
 import { tracker } from '@/lib/analytics';
 import { useAuthStore } from '@/store/authStore';
 import { useLocationStore } from '@/store/locationStore';
@@ -56,11 +57,15 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
 export default function RootLayout() {
   useAnalyticsLifecycle();
   useUpdateChecks();
+  const launchReady = useLaunchUpdate();
   const hydrateAuth = useAuthStore((s) => s.hydrate);
   const hydrateLocation = useLocationStore((s) => s.hydrate);
   const hydrateAccountPrompt = useAccountPromptStore((s) => s.hydrate);
   const authHydrated = useAuthStore((s) => s.hydrated);
   const locationHydrated = useLocationStore((s) => s.hydrated);
+  // The station's typeface, used by `stationFont`; loaded before the splash goes.
+  const [fontsLoaded, fontError] = useFonts({ 'TTHoves-Bold': require('../assets/fonts/TTHoves-Bold.ttf') });
+  const fontsReady = fontsLoaded || Boolean(fontError);
 
   useEffect(() => {
     configureMapbox();
@@ -70,10 +75,10 @@ export default function RootLayout() {
   }, [hydrateAuth, hydrateLocation, hydrateAccountPrompt]);
 
   useEffect(() => {
-    if (authHydrated && locationHydrated) {
+    if (launchReady && authHydrated && locationHydrated && fontsReady) {
       SplashScreen.hideAsync().catch(() => undefined);
     }
-  }, [authHydrated, locationHydrated]);
+  }, [launchReady, authHydrated, locationHydrated, fontsReady]);
 
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.bg }}>

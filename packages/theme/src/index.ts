@@ -11,6 +11,10 @@ export const colors = {
   overlay: "rgba(0,0,0,0.45)",
   white: "#FFFFFF",
   black: "#000000",
+  /** Bottom sheets, cards and panels over the map. */
+  panel: "#161616",
+  /** The station's slate words on light pages (TT Hoves titles). */
+  ink: "#4A5257",
 } as const;
 
 /** Primary call-to-action gradient (Get Directions, Unlock, Get the app). */

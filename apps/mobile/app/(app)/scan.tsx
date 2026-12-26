@@ -23,24 +23,20 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { normalizeStationCode, parseStationLink } from '@cuub/core';
 import { parseTileParam, type TileFrame } from '@/components/overlays/MapChrome';
+import { MemberPayOverlay } from '@/components/overlays/MemberPayOverlay';
+import { VenueOptInForm } from '@/components/overlays/VenueOptInSheet';
 import {
   PAGE_OPEN_MS,
   ScanReleaseOverlay,
   scanPageStyles,
 } from '@/components/overlays/ScanReleaseOverlay';
-import {
-  Button,
-  LoadingState,
-  QR_TAP_GLYPH,
-  QR_TAP_GRADIENT,
-  qrTapCorner,
-  qrTapRim,
-  Text,
-} from '@/components/ui';
+import { Button, LoadingState, QR_TAP_GLYPH, QR_TAP_GRADIENT, qrTapCorner, qrTapRim, Text, STATION_BORDER, STATION_GRADIENT } from '@/components/ui';
 import { unlockGate } from '@/features/auth/gate';
 import { stationPath } from '@/features/auth/routes';
+import { useBilling } from '@/features/billing/hooks';
 import { isUnlockBlockReason } from '@/features/rentals/api';
-import { useUnlock } from '@/features/rentals/hooks';
+import { useRentalHistory, useUnlock } from '@/features/rentals/hooks';
+import { useAnswerVenueOptIn, useVenueOptIns } from '@/features/venueOptIn/hooks';
 import { tracker } from '@/lib/analytics';
 import { getLinkHosts } from '@/lib/config';
 import { useAuthStore } from '@/store/authStore';
@@ -54,9 +50,26 @@ const FRAME = 248;
 /** From the screen's centre to the top of the line under the square. */
 const BELOW_FRAME = FRAME / 2 + spacing[6];
 const INVALID_RESET_MS = 2500;
+/** Apple Pay opens once the payment screen has faded in. */
+const APPLE_PAY_AFTER_MS = 450;
 
 function isEntry(value: unknown): value is ScanEntry {
   return value === 'map' || value === 'station' || value === 'rental_card' || value === 'membership';
+}
+
+/**
+ * The instructions play for anyone without the Pass, and for a member until
+ * their first power bank comes out. Decided once as the scanner opens, from
+ * what's already loaded; when unsure they play.
+ */
+function useShowInstructions() {
+  const billing = useBilling();
+  const history = useRentalHistory();
+  const member = billing.data?.membership.active ?? false;
+  const unlockedBefore =
+    history.data?.some((rental) => rental.status !== 'PENDING_UNLOCK' && rental.status !== 'UNLOCK_FAILED') ?? false;
+  const [show] = useState(() => !member || !unlockedBefore);
+  return show;
 }
 
 export default function ScanScreen() {
@@ -64,13 +77,14 @@ export default function ScanScreen() {
   const entry: ScanEntry = isEntry(params.entry) ? params.entry : 'map';
   const unlockNow = normalizeStationCode(typeof params.unlock === 'string' ? params.unlock : null);
   const tile = parseTileParam(params.tile);
-  const [instructed, setInstructed] = useState(false);
+  const showInstructions = useShowInstructions();
+  const [instructed, setInstructed] = useState(!showInstructions);
   const onInstructed = useCallback(() => setInstructed(true), []);
   if (unlockNow) return <Scanner entry={entry} active={false} unlockNow={unlockNow} />;
   const page = (
     <View style={styles.page}>
       <Scanner entry={entry} active={instructed} />
-      <ScanInstructions onDone={onInstructed} />
+      {showInstructions ? <ScanInstructions onDone={onInstructed} /> : null}
     </View>
   );
   return tile ? <TileReveal tile={tile}>{page}</TileReveal> : page;
@@ -92,13 +106,30 @@ function Scanner({ entry, active, unlockNow }: { entry: ScanEntry; active: boole
   const session = useAuthStore((s) => s.session);
   /** The scanned station being unlocked right here; null while still scanning. */
   const [unlockCode, setUnlockCode] = useState<string | null>(unlockNow ?? null);
-  const { state: unlockState, unlock } = useUnlock();
+  const { state: unlockState, unlock, pay, cancelPayment } = useUnlock();
   const cameraRef = useRef<CameraView>(null);
-  const goHome = useCallback(() => router.replace('/(app)'), [router]);
+  const goHome = useCallback(() => router.dismissTo('/(app)'), [router]);
   const close = useCallback(() => {
     if (router.canGoBack()) router.back();
-    else router.replace('/(app)');
+    else router.dismissTo('/(app)');
   }, [router]);
+
+  // The venue question, asked on the release screen as soon as the rental is made:
+  // once people have the power bank they put the phone away.
+  const rentalId = 'rental' in unlockState ? unlockState.rental.rentalId : null;
+  const venueOptIns = useVenueOptIns(rentalId);
+  const answerVenueOptIn = useAnswerVenueOptIn();
+  const venuePrompt = rentalId && venueOptIns.data?.prompt?.rentalId === rentalId ? venueOptIns.data.prompt : null;
+  const answerAndGoHome = (interests: string[]) => {
+    if (!venuePrompt) return;
+    answerVenueOptIn.mutate(
+      interests.length > 0
+        ? { action: 'OPT_IN', locationId: venuePrompt.locationId, consentVersion: venuePrompt.consentVersion, interests, rentalId: venuePrompt.rentalId }
+        : { action: 'DECLINED', locationId: venuePrompt.locationId, rentalId: venuePrompt.rentalId },
+      // The wording changed since it was shown: fetch the new words and ask again.
+      { onSuccess: goHome, onError: () => void venueOptIns.refetch() },
+    );
+  };
 
   const startedNow = useRef(false);
   useEffect(() => {
@@ -169,6 +200,21 @@ function Scanner({ entry, active, unlockNow }: { entry: ScanEntry; active: boole
     void unlock(link.code);
   };
 
+  // Apple Pay opens by itself once the payment screen is up, once per checkout. If it's
+  // closed, the screen stays with its "Pay here" button.
+  const payRef = useRef(pay);
+  payRef.current = pay;
+  const autoPaidFor = useRef<string | null>(null);
+  const checkoutId = unlockState.phase === 'payment' ? unlockState.checkout.paymentIntentId : null;
+  useEffect(() => {
+    if (!checkoutId || autoPaidFor.current === checkoutId) return;
+    const timer = setTimeout(() => {
+      autoPaidFor.current = checkoutId;
+      void payRef.current();
+    }, APPLE_PAY_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [checkoutId]);
+
   if (!unlockNow && !permission) return <LoadingState />;
 
   if (!unlockNow && permission && !permission.granted) {
@@ -227,13 +273,24 @@ function Scanner({ entry, active, unlockNow }: { entry: ScanEntry; active: boole
         />
       )}
 
-      {unlockCode ? (
+      {unlockCode && unlockState.phase !== 'payment' ? (
         <ScanReleaseOverlay
           state={unlockState}
           showStatus={showStatus}
           onRetry={() => void unlock(unlockCode)}
           onClose={close}
           onHome={goHome}
+          panel={
+            venuePrompt ? (
+              <VenueOptInForm
+                prompt={venuePrompt}
+                saving={answerVenueOptIn.isPending}
+                error={answerVenueOptIn.isError ? 'Couldn’t save that. Try again.' : null}
+                onDone={answerAndGoHome}
+                light
+              />
+            ) : undefined
+          }
         />
       ) : null}
 
@@ -255,10 +312,24 @@ function Scanner({ entry, active, unlockNow }: { entry: ScanEntry; active: boole
         </Animated.View>
       </View>
 
+      {/* Above the scanner's frame and spinner; only the × stays on top of it. */}
+      {unlockState.phase === 'payment' ? (
+        <MemberPayOverlay
+          checkout={unlockState.checkout}
+          paying={unlockState.paying}
+          error={unlockState.error}
+          onPay={() => void pay()}
+        />
+      ) : null}
+
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Close scanner"
-        onPress={close}
+        onPress={() => {
+          // On the payment screen: release the unused hold, and the station goes back to its home screen.
+          if (unlockState.phase === 'payment') cancelPayment();
+          close();
+        }}
         disabled={busy}
         style={[styles.roundButton, { top: insets.top + spacing[2], left: spacing[5] }]}
         hitSlop={8}
@@ -355,17 +426,40 @@ function TileReveal({ tile, children }: { tile: TileFrame; children: ReactNode }
   );
 }
 
-const INSTRUCTIONS_ZOOM_DELAY_MS = 600;
-const INSTRUCTIONS_ZOOM_MS = 1800;
+/**
+ * Step 1 (2026-12-21): the station's screen shows its black Start button, a
+ * tap lands on it, and the screen changes to the blue panel with the QR.
+ * Step 2 is the zoom into that QR.
+ */
+/** Stage 1: from the whole station onto its screen. */
+const SCREEN_ZOOM_AT_MS = 450;
+const SCREEN_ZOOM_MS = 1000;
+const START_TAP_AT_MS = SCREEN_ZOOM_AT_MS + SCREEN_ZOOM_MS + 250;
+const START_PRESS_MS = 220;
+const START_RELEASE_MS = 260;
+const START_SCREEN_AT_MS = START_TAP_AT_MS + START_PRESS_MS + START_RELEASE_MS + 150;
+const START_SCREEN_MS = 300;
+/**
+ * The station's Start button on its idle screen, in station units (the screen spans x 47–234, y 15–131):
+ * half the screen wide, in its bottom-left corner, as on the POS.
+ */
+const START_BUTTON = { x: 54, y: 103, width: 86.5, height: 20, radius: 6, border: 0.6, label: 9 };
+/** The tap: a fingertip dot over the Start button, in station units. */
+const START_TAP = { size: 16 };
+const INSTRUCTIONS_ZOOM_DELAY_MS = START_SCREEN_AT_MS + START_SCREEN_MS + 500;
+/** Stage 2: from the station's screen into its QR, until the blue covers the page. */
+const INSTRUCTIONS_ZOOM_MS = 1700;
+/** The station's screen (inside its bezel), in station units: stage 1 fills the page's width with it. */
+const STATION_SCREEN = { x: 46.9, y: 15.3, width: 187.1, height: 115.4 };
 /** Until the fade into the camera; the blue already covers the screen through the zoom's last stretch. */
 const INSTRUCTIONS_HOLD_MS = INSTRUCTIONS_ZOOM_DELAY_MS + INSTRUCTIONS_ZOOM_MS + 250;
 const INSTRUCTIONS_FADE_MS = 400;
 /**
- * The title steps aside while the station grows over it, and comes back in
- * white once the panel's bottom edge has passed below it (around 0.8). Keyed
- * to the zoom, where 1 is the QR square reaching the scanner's square.
+ * The title only appears at the end, in white, once the panel's bottom edge
+ * has passed below it (around 0.8). Keyed to the zoom, where 1 is the QR
+ * square reaching the scanner's square.
  */
-const TITLE_OPACITY = { at: [0, 0.12, 0.8, 0.95], value: [1, 0, 0, 1] };
+const TITLE_OPACITY = { at: [0.8, 0.95], value: [0, 1] };
 /** How far either side of the threshold the QR square eases from following the station to standing still. */
 const QR_SETTLE = 0.15;
 /** Station.svg without its blue QR panel, which is drawn as a view so it stays sharp at any zoom. */
@@ -387,7 +481,7 @@ const PANEL_BORDER = '#399AFE';
 const PANEL_QR = { x: 183.214, y: 72.912, size: 37.161 };
 const STATION_START_HEIGHT = 300;
 /** The station is laid out this much bigger than it starts, so it stays sharp as it grows. */
-const STATION_HEADROOM = 2.5;
+const STATION_HEADROOM = 3.5;
 
 type Box = { left: number; top: number; width: number; height: number };
 
@@ -413,6 +507,10 @@ type InstructionsZoom = {
   layoutScale: number;
   qr: Box;
   titleTop: number;
+  /** Zoom at which the station's screen fills the page's width (stage 1's end). */
+  screenAt: number;
+  /** The step captions, above the station. */
+  stepTop: number;
 };
 
 function instructionsZoom(width: number, height: number): InstructionsZoom {
@@ -448,23 +546,46 @@ function instructionsZoom(width: number, height: number): InstructionsZoom {
     layoutScale: startScale * STATION_HEADROOM,
     qr: { left: width / 2 - FRAME / 2, top: height / 2 - FRAME / 2, width: FRAME, height: FRAME },
     titleTop,
+    screenAt: Math.min(zoomAt((width - 2 * spacing[5]) / STATION_SCREEN.width), 1 - QR_SETTLE - 0.1),
+    stepTop: start.top - spacing[7] - 34,
   };
 }
 
 /**
- * The station's scale and where its QR square's centre is at `z`. The square
- * glides onto the scanner's square, arriving at 1 without a jolt, and from
- * there the station grows around it.
+ * The station's scale and where its QR square's centre is at `z`. Up to
+ * `screenAt` the camera moves from the whole station onto its screen, centred
+ * on the page; from there on into the QR square, which arrives on the
+ * scanner's square at 1 without a jolt while the station grows around it.
+ * Each stage keeps one station point steady and slides it to where it goes.
  */
 function stationAt(z: number, zoom: InstructionsZoom) {
   'worklet';
-  const grown = Math.pow(zoom.ratio, z);
-  const pan = z < 1 ? Math.pow((zoom.ratio - grown) / (zoom.ratio - 1), 2) : 0;
-  return {
-    scale: zoom.startScale * grown,
-    x: zoom.centerX + (zoom.startX - zoom.centerX) * pan,
-    y: zoom.centerY + (zoom.startY - zoom.centerY) * pan,
-  };
+  const scale = zoom.startScale * Math.pow(zoom.ratio, z);
+  const screenX = STATION_SCREEN.x + STATION_SCREEN.width / 2;
+  const screenY = STATION_SCREEN.y + STATION_SCREEN.height / 2;
+  let fx: number;
+  let fy: number;
+  let dx: number;
+  let dy: number;
+  if (z <= zoom.screenAt) {
+    // From the QR square where it starts, onto the station's screen centred on the page.
+    const u = Math.max(0, z) / zoom.screenAt;
+    const startFx = PANEL_QR.x;
+    const startFy = PANEL_QR.y;
+    fx = startFx + (screenX - startFx) * u;
+    fy = startFy + (screenY - startFy) * u;
+    dx = zoom.startX + (zoom.centerX - zoom.startX) * u;
+    dy = zoom.startY + (zoom.centerY - zoom.startY) * u;
+  } else {
+    // From the screen's centre to the QR square's, landing on the page's centre.
+    const u = Math.min(1, (z - zoom.screenAt) / (1 - zoom.screenAt));
+    const pan = 1 - (1 - u) * (1 - u);
+    fx = screenX + (PANEL_QR.x - screenX) * pan;
+    fy = screenY + (PANEL_QR.y - screenY) * pan;
+    dx = zoom.centerX;
+    dy = zoom.centerY;
+  }
+  return { scale, x: dx + (PANEL_QR.x - fx) * scale, y: dy + (PANEL_QR.y - fy) * scale };
 }
 
 /** The QR square follows the station's zoom up to the threshold, easing to a stop at 1 instead of halting. */
@@ -484,23 +605,43 @@ function qrZoom(z: number) {
  */
 function ScanInstructions({ onDone }: { onDone: () => void }) {
   const opacity = useSharedValue(1);
-  const progress = useSharedValue(0);
+  /** The zoom, in `InstructionsZoom` units: 0 the whole station, then its screen, then its QR. */
+  const z = useSharedValue(0);
+  /** 0: the idle screen with Start. 1: the blue panel with the QR. */
+  const screen = useSharedValue(0);
+  /** The fingertip: 0 away, 1 pressed on Start. */
+  const tap = useSharedValue(0);
   const [zoom, setZoom] = useState<InstructionsZoom | null>(null);
   const [blue, setBlue] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [gone, setGone] = useState(false);
 
   useEffect(() => {
-    progress.value = withDelay(
-      INSTRUCTIONS_ZOOM_DELAY_MS,
-      withTiming(1, { duration: INSTRUCTIONS_ZOOM_MS, easing: Easing.inOut(Easing.cubic) }),
+    if (!zoom) return;
+    z.value = withSequence(
+      withDelay(
+        SCREEN_ZOOM_AT_MS,
+        withTiming(zoom.screenAt, { duration: SCREEN_ZOOM_MS, easing: Easing.inOut(Easing.cubic) }),
+      ),
+      withDelay(
+        INSTRUCTIONS_ZOOM_DELAY_MS - SCREEN_ZOOM_AT_MS - SCREEN_ZOOM_MS,
+        withTiming(zoom.end, { duration: INSTRUCTIONS_ZOOM_MS, easing: Easing.inOut(Easing.cubic) }),
+      ),
     );
+    tap.value = withDelay(
+      START_TAP_AT_MS,
+      withSequence(
+        withTiming(1, { duration: START_PRESS_MS, easing: Easing.out(Easing.cubic) }),
+        withTiming(0, { duration: START_RELEASE_MS, easing: Easing.in(Easing.cubic) }),
+      ),
+    );
+    screen.value = withDelay(START_SCREEN_AT_MS, withTiming(1, { duration: START_SCREEN_MS }));
     const timer = setTimeout(() => setLeaving(true), INSTRUCTIONS_HOLD_MS);
     return () => clearTimeout(timer);
-  }, [progress]);
+  }, [zoom, z, screen, tap]);
 
   useAnimatedReaction(
-    () => (zoom ? progress.value * zoom.end >= zoom.blueAt : false),
+    () => (zoom ? z.value >= zoom.blueAt : false),
     (now, before) => {
       if (now && !before) runOnJS(setBlue)(true);
     },
@@ -518,7 +659,7 @@ function ScanInstructions({ onDone }: { onDone: () => void }) {
   const style = useAnimatedStyle(() => ({ opacity: opacity.value }));
   const stationStyle = useAnimatedStyle(() => {
     if (!zoom) return {};
-    const at = stationAt(progress.value * zoom.end, zoom);
+    const at = stationAt(z.value, zoom);
     const layout = zoom.stationLayout;
     return {
       transform: [
@@ -530,29 +671,34 @@ function ScanInstructions({ onDone }: { onDone: () => void }) {
   }, [zoom]);
   const qrStyle = useAnimatedStyle(() => {
     if (!zoom) return {};
-    const z = progress.value * zoom.end;
-    const at = stationAt(z, zoom);
+    const at = stationAt(z.value, zoom);
     return {
       transform: [
         { translateX: at.x - zoom.centerX },
         { translateY: at.y - zoom.centerY },
-        { scale: (zoom.startScale * Math.pow(zoom.ratio, qrZoom(z)) * PANEL_QR.size) / FRAME },
+        { scale: (zoom.startScale * Math.pow(zoom.ratio, qrZoom(z.value)) * PANEL_QR.size) / FRAME },
       ],
     };
   }, [zoom]);
   const titleStyle = useAnimatedStyle(() => {
-    const z = zoom ? progress.value * zoom.end : 0;
     return {
-      opacity: interpolate(z, TITLE_OPACITY.at, TITLE_OPACITY.value, Extrapolation.CLAMP),
-      color: z < 0.5 ? colors.black : colors.white,
+      opacity: interpolate(z.value, TITLE_OPACITY.at, TITLE_OPACITY.value, Extrapolation.CLAMP),
+      color: colors.white,
     };
   }, [zoom]);
+  const startScreenStyle = useAnimatedStyle(() => ({ opacity: 1 - screen.value }));
+  const qrScreenStyle = useAnimatedStyle(() => ({ opacity: screen.value }));
+  const startButtonStyle = useAnimatedStyle(() => ({ opacity: 0.28 * tap.value }));
+  const tapStyle = useAnimatedStyle(() => ({
+    opacity: Math.min(1, tap.value * 2) * (1 - screen.value),
+  }));
+  const startTitleStyle = useAnimatedStyle(() => ({ opacity: 1 - screen.value }));
   if (gone) return null;
 
   return (
     <AnimatedPressable
       accessibilityRole="button"
-      accessibilityLabel="Scan QR code"
+      accessibilityLabel="Tap Start on the station, then scan its QR code"
       accessibilityHint="Opens the camera"
       onPress={() => setLeaving(true)}
       onLayout={(event) => {
@@ -570,9 +716,55 @@ function ScanInstructions({ onDone }: { onDone: () => void }) {
               source={SCAN_STATION}
               style={{ width: zoom.stationLayout.width, height: zoom.stationLayout.height }}
             />
-            <View
+            {/* Step 1: the idle screen's Start button, and the tap on it. */}
+            <Animated.View style={[styles.panel, startScreenStyle, startBox(zoom.layoutScale)]}>
+              <View style={StyleSheet.absoluteFill}>
+                <LinearGradient
+                  colors={[...STATION_GRADIENT]}
+                  style={[
+                    StyleSheet.absoluteFill,
+                    styles.startButton,
+                    {
+                      borderRadius: START_BUTTON.radius * zoom.layoutScale,
+                      borderWidth: START_BUTTON.border * zoom.layoutScale,
+                    },
+                  ]}
+                >
+                  <Animated.Text style={[styles.startLabel, { fontSize: START_BUTTON.label * zoom.layoutScale }]}>
+                    Start
+                  </Animated.Text>
+                </LinearGradient>
+                {/* The press: a shade over the button, so the button itself never changes size. */}
+                <Animated.View
+                  pointerEvents="none"
+                  style={[
+                    StyleSheet.absoluteFill,
+                    styles.startPressed,
+                    { borderRadius: START_BUTTON.radius * zoom.layoutScale },
+                    startButtonStyle,
+                  ]}
+                />
+              </View>
+            </Animated.View>
+            <Animated.View
               style={[
                 styles.panel,
+                styles.tapDot,
+                {
+                  left: (START_BUTTON.x + START_BUTTON.width * 0.6 - START_TAP.size / 2) * zoom.layoutScale,
+                  top: (START_BUTTON.y + START_BUTTON.height / 2 - START_TAP.size / 2) * zoom.layoutScale,
+                  width: START_TAP.size * zoom.layoutScale,
+                  height: START_TAP.size * zoom.layoutScale,
+                  borderRadius: (START_TAP.size / 2) * zoom.layoutScale,
+                  borderWidth: 1.5 * zoom.layoutScale,
+                },
+                tapStyle,
+              ]}
+            />
+            <Animated.View
+              style={[
+                styles.panel,
+                qrScreenStyle,
                 {
                   left: PANEL.x * zoom.layoutScale,
                   top: PANEL.y * zoom.layoutScale,
@@ -598,14 +790,18 @@ function ScanInstructions({ onDone }: { onDone: () => void }) {
                   },
                 ]}
               />
-            </View>
+            </Animated.View>
           </Animated.View>
           {/* Same corners as the scanner's square it lands on. */}
-          <Animated.View style={[styles.zoomLayer, styles.qrSquare, zoom.qr, qrStyle]}>
+          <Animated.View style={[styles.zoomLayer, styles.qrSquare, zoom.qr, qrStyle, qrScreenStyle]}>
             <LinearGradient colors={BLUE_QR_GRADIENT} style={StyleSheet.absoluteFill} />
             <View style={[StyleSheet.absoluteFill, styles.qrSquareRim, { borderWidth: FRAME * BLUE_QR_RIM }]} />
             <Image source={BLUE_QR_GLYPH} style={{ width: FRAME, height: FRAME }} />
           </Animated.View>
+          {/* What to do on the station, above it, until its screen changes to the QR. */}
+          <Animated.Text style={[scanPageStyles.headline, styles.instructionsTitle, styles.stepTitle, { top: zoom.stepTop }, startTitleStyle]}>
+            Tap Start
+          </Animated.Text>
           <Animated.Text style={[scanPageStyles.headline, styles.instructionsTitle, { top: zoom.titleTop }, titleStyle]}>
             Scan QR code
           </Animated.Text>
@@ -760,6 +956,28 @@ const styles = StyleSheet.create({
     position: 'absolute',
     overflow: 'hidden',
   },
+  startButton: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderColor: STATION_BORDER,
+    overflow: 'hidden',
+  },
+  startLabel: {
+    color: colors.white,
+    fontWeight: '800',
+  },
+  startPressed: {
+    backgroundColor: '#000000',
+  },
+  tapDot: {
+    backgroundColor: 'rgba(255,255,255,0.55)',
+    borderColor: 'rgba(22,22,22,0.55)',
+  },
+  /** Bold, in the app's dark grey (the Pay and Return screens' words). */
+  stepTitle: {
+    color: colors.ink,
+    fontWeight: '800',
+  },
   instructionsTitle: {
     position: 'absolute',
     left: spacing[6],
@@ -809,3 +1027,13 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
 });
+
+/** The Start button's box in the laid-out station, at [scale] points per station unit. */
+function startBox(scale: number) {
+  return {
+    left: START_BUTTON.x * scale,
+    top: START_BUTTON.y * scale,
+    width: START_BUTTON.width * scale,
+    height: START_BUTTON.height * scale,
+  };
+}

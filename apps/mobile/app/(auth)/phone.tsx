@@ -71,14 +71,10 @@ export default function PhoneScreen() {
     }
   });
 
-  const onClose = () => {
-    tracker.track('login_abandoned', { step: 'phone' });
-    router.replace('/(app)');
-  };
-
   return (
     <View style={styles.root}>
-      <AuthHero onClose={onClose} />
+      {/* No close: the app needs an account (2026-12-21). */}
+      <AuthHero />
 
       <KeyboardAvoidingView
         style={styles.panel}

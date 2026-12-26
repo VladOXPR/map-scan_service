@@ -8,8 +8,8 @@ const stationCover = require('../../../assets/illustrations/StationCover.png');
 
 const HERO_GRADIENT = ['#22B1F7', '#1F67E0'] as const;
 
-/** Blue station panel across the top of the sign-up screens, with their close button. */
-export function AuthHero({ onClose }: { onClose: () => void }) {
+/** Blue station panel across the top of the sign-up screens; a close button only where leaving is allowed. */
+export function AuthHero({ onClose }: { onClose?: () => void }) {
   const insets = useSafeAreaInsets();
   return (
     <View style={styles.hero}>
@@ -19,15 +19,17 @@ export function AuthHero({ onClose }: { onClose: () => void }) {
         end={{ x: 0.5, y: 1 }}
         style={[styles.heroGradient, { paddingTop: insets.top }]}
       >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Close"
-          onPress={onClose}
-          style={[styles.closeButton, { top: insets.top + spacing[2] }]}
-          hitSlop={8}
-        >
-          <Text style={styles.closeIcon}>×</Text>
-        </Pressable>
+        {onClose ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+            onPress={onClose}
+            style={[styles.closeButton, { top: insets.top + spacing[2] }]}
+            hitSlop={8}
+          >
+            <Text style={styles.closeIcon}>×</Text>
+          </Pressable>
+        ) : null}
         <Image source={stationCover} style={styles.heroImage} resizeMode="contain" />
       </LinearGradient>
     </View>

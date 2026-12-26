@@ -1,15 +1,25 @@
 import { forwardRef, useMemo } from 'react';
-import { Image, StyleSheet, View } from 'react-native';
+import { Image, StyleSheet, View, useWindowDimensions } from 'react-native';
 import BottomSheet, {
   BottomSheetView,
   useBottomSheetTimingConfigs,
 } from '@gorhom/bottom-sheet';
 import { Easing } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { GradientButton } from '@/components/ui/GradientButton';
 import { Button, Text } from '@/components/ui';
-import { ScanButton, type TileFrame } from '@/components/overlays/MapChrome';
+import { RentalClockButton, ScanButton, type TileFrame } from '@/components/overlays/MapChrome';
 import { formatDistance, distanceMiles } from '@/lib/distance';
+import { useVenuePhoto } from '@/features/marketing/venuePhoto';
+import { GlassPhoto } from '@/components/marketing/GlassPhoto';
+import { PromoCardFace } from '@/components/marketing/PromoMiniCard';
+import {
+  PROMO_MESSAGE_MAX_LINES,
+  PROMO_MESSAGE_TEXT,
+  STATION_PANEL_HANDLE,
+  promoPanelHeight,
+  stationPanelBottomPad,
+  stationPanelHeight,
+} from './panelSize';
 import type { Coordinates, Station } from '@/types/station';
 import { colors, radius, spacing } from '@/theme';
 
@@ -23,17 +33,62 @@ type StationBottomSheetProps = {
   onClose: () => void;
   onDirections: (station: Station) => void;
   onScan: (tile: TileFrame | null) => void;
+  /** Set while a power bank is out: the rental time replaces Scan. */
+  rentalStartedAt?: string | null;
+  onRentalPress?: () => void;
   onChangeIndex?: (index: number) => void;
   onAnimate?: (fromIndex: number, toIndex: number) => void;
+  /**
+   * A host's notification the person tapped: the message takes the place of the station's numbers
+   * and illustration, and Directions is the one button (the host's own action comes later).
+   */
+  promo?: { message: string; sentAt: number } | null;
+  /** How many lines the promo's message takes (measured before the panel opens), for its height. */
+  promoLines?: number;
 };
+
+/** The sheet's drag handle row above the content. */
+
+function sentLabel(sentAt: number): string {
+  const when = new Date(sentAt);
+  const time = when.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  const today = new Date().toDateString() === when.toDateString();
+  return today ? `Today, ${time}` : `${when.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${time}`;
+}
 
 export const StationBottomSheet = forwardRef<BottomSheet, StationBottomSheetProps>(
   function StationBottomSheet(
-    { station, userCoords, onClose, onDirections, onScan, onChangeIndex, onAnimate },
+    {
+      station,
+      userCoords,
+      onClose,
+      onDirections,
+      onScan,
+      rentalStartedAt,
+      onRentalPress,
+      onChangeIndex,
+      onAnimate,
+      promo,
+      promoLines,
+    },
     ref,
   ) {
     const insets = useSafeAreaInsets();
-    const snapPoints = useMemo(() => ['48%', '58%'], []);
+    // One height for every station panel, sized to fit its contents (see panelSize.ts).
+    // The content fills that height so the buttons sit at the bottom, photo or not.
+    const { height: windowHeight } = useWindowDimensions();
+    // A host's panel is shorter: its message in place of the station; sized before it opens.
+    const sheetHeight = promo
+      ? promoPanelHeight(windowHeight, insets.bottom, promoLines ?? 2, Number.isFinite(station?.latitude))
+      : stationPanelHeight(windowHeight, insets.bottom);
+    const snapPoints = useMemo(() => [sheetHeight], [sheetHeight]);
+    const panelHeight = sheetHeight - STATION_PANEL_HANDLE;
+    const bottomPad = stationPanelBottomPad(insets.bottom);
+    // The venue's Google Maps photo, above the station; a venue not on the map (NaN pin) has none.
+    const venuePhoto = useVenuePhoto(
+      station && Number.isFinite(station.latitude) ? station.locationId : null,
+    );
+    const photo = venuePhoto.data ?? null;
     const animationConfigs = useBottomSheetTimingConfigs({
       duration: 220,
       easing: Easing.out(Easing.cubic),
@@ -94,11 +149,12 @@ export const StationBottomSheet = forwardRef<BottomSheet, StationBottomSheetProp
         <BottomSheetView
           style={[
             styles.content,
-            { paddingBottom: Math.max(insets.bottom, spacing[5]) },
+            { paddingBottom: bottomPad },
           ]}
         >
           {station ? (
-            <View style={styles.body}>
+            // BottomSheetView sizes to its content, so the body carries the panel's height itself.
+            <View style={[styles.body, { height: panelHeight - bottomPad }]}>
               <View style={styles.headerBlock}>
                 <View style={styles.headerRow}>
                   <Text style={styles.walkTitle} numberOfLines={1}>
@@ -114,39 +170,63 @@ export const StationBottomSheet = forwardRef<BottomSheet, StationBottomSheetProp
                 <View style={styles.headerDivider} />
               </View>
 
-              <View style={styles.infoSection}>
-                <View style={styles.infoCopy}>
-                  <Text style={styles.stationType}>{slotCount} slot station</Text>
+              {/* A venue with a promo going shows the mini promo card where its photo would be;
+                  the panel's own Directions stays at the bottom. */}
+              {!promo && station.promo ? (
+                <PromoCardFace photo={photo} message={station.promo.message} />
+              ) : photo || venuePhoto.isLoading ? (
+                <GlassPhoto photo={photo} height={190} showCredit />
+              ) : null}
 
-                  {hasLive ? (
-                    <View style={styles.statRows}>
-                      <View style={styles.statRow}>
-                        <View style={[styles.statBadge, styles.statBadgeBlue]}>
-                          <Text style={styles.statBadgeText}>{powerbanks}</Text>
-                        </View>
-                        <Text style={styles.statLabel}>Powerbanks</Text>
-                      </View>
-
-                      <View style={styles.statRow}>
-                        <View style={[styles.statBadge, styles.statBadgeGrey]}>
-                          <Text style={styles.statBadgeText}>
-                            {slotsToReturn}
-                          </Text>
-                        </View>
-                        <Text style={styles.statLabel}>Slots to return</Text>
-                      </View>
-                    </View>
-                  ) : null}
+              {promo ? (
+                <View style={styles.promoSection}>
+                  <Text style={styles.promoWhen}>{sentLabel(promo.sentAt)}</Text>
+                  <Text style={styles.promoMessage} numberOfLines={PROMO_MESSAGE_MAX_LINES}>{promo.message}</Text>
                 </View>
+              ) : (
+                <View style={styles.infoSection}>
+                  <View style={styles.infoCopy}>
+                    <Text style={styles.stationType}>{slotCount} slot station</Text>
 
-                <Image
-                  source={heroImage}
-                  style={slotCount >= 24 ? styles.heroImageTall : styles.heroImage}
+                    {hasLive ? (
+                      <View style={styles.statRows}>
+                        <View style={styles.statRow}>
+                          <View style={[styles.statBadge, styles.statBadgeBlue]}>
+                            <Text style={styles.statBadgeText}>{powerbanks}</Text>
+                          </View>
+                          <Text style={styles.statLabel}>Powerbanks</Text>
+                        </View>
+
+                        <View style={styles.statRow}>
+                          <View style={[styles.statBadge, styles.statBadgeGrey]}>
+                            <Text style={styles.statBadgeText}>
+                              {slotsToReturn}
+                            </Text>
+                          </View>
+                          <Text style={styles.statLabel}>Slots to return</Text>
+                        </View>
+                      </View>
+                    ) : null}
+                  </View>
+
+                  <Image
+                    source={heroImage}
+                    style={slotCount >= 24 ? styles.heroImageTall : styles.heroImage}
+                  />
+                </View>
+              )}
+
+              {promo ? (
+                // For now Directions is the action; pinned to the bottom like every panel's buttons.
+                <Button
+                  label="Directions"
+                  variant="neutral"
+                  onPress={() => onDirections(station)}
+                  style={[styles.directions, styles.pinned]}
+                  labelStyle={styles.directionsLabel}
                 />
-              </View>
-
-              {isUnavailable ? (
-                <GradientButton label="Location Inactive" disabled onPress={() => {}} />
+              ) : isUnavailable ? (
+                <Button variant="blue" label="Location Inactive" disabled onPress={() => {}} style={styles.pinned} />
               ) : (
                 <View style={styles.actions}>
                   <View style={styles.action}>
@@ -159,7 +239,11 @@ export const StationBottomSheet = forwardRef<BottomSheet, StationBottomSheetProp
                     />
                   </View>
                   <View style={styles.action}>
-                    <ScanButton label="Scan" onPress={onScan} showIcon={false} />
+                    {rentalStartedAt && onRentalPress ? (
+                      <RentalClockButton startedAt={rentalStartedAt} onPress={onRentalPress} />
+                    ) : (
+                      <ScanButton label="Scan" onPress={onScan} />
+                    )}
                   </View>
                 </View>
               )}
@@ -293,6 +377,22 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '500',
   },
+  fill: {
+    flex: 1,
+  },
+  promoSection: {
+    gap: spacing[2],
+  },
+  promoWhen: {
+    color: '#8E8E8A',
+    fontSize: 14,
+    lineHeight: 18,
+    fontWeight: '600',
+  },
+  promoMessage: {
+    color: colors.white,
+    ...PROMO_MESSAGE_TEXT,
+  },
   heroImage: {
     width: 110,
     height: 180,
@@ -309,6 +409,10 @@ const styles = StyleSheet.create({
   actions: {
     flexDirection: 'row',
     gap: spacing[3],
+    marginTop: 'auto',
+  },
+  pinned: {
+    marginTop: 'auto',
   },
   /** Equal halves whatever the labels: each button fills its own half. */
   action: {

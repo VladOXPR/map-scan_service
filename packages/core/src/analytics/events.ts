@@ -82,6 +82,7 @@ export const ANALYTICS_EVENT_NAMES = [
   "station_landing_viewed",
   "get_app_tapped",
   "open_in_app_tapped",
+  "venue_promo_shown",
 ] as const;
 export type AnalyticsEventName = (typeof ANALYTICS_EVENT_NAMES)[number];
 
@@ -181,6 +182,8 @@ export interface FunnelEventProperties {
   station_landing_viewed: { stationCode: string; os: string };
   get_app_tapped: { store: "app_store" | "play_store"; placement: string };
   open_in_app_tapped: { stationCode?: string };
+  /** A venue's promo card shown on the map; `source` says why (after a rental there). */
+  venue_promo_shown: { source: "rental"; hasAlert: boolean };
 }
 
 export type PropertiesFor<N extends AnalyticsEventName> = N extends keyof FunnelEventProperties

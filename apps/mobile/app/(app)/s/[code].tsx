@@ -3,14 +3,7 @@ import { Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { normalizeStationCode, WEB_HANDOFF_PARAM, type DeeplinkSource } from '@cuub/core';
-import {
-  Button,
-  EmptyState,
-  GradientButton,
-  LoadingState,
-  MembershipChip,
-  Text,
-} from '@/components/ui';
+import { Button, EmptyState, LoadingState, MembershipChip, Text } from '@/components/ui';
 import { unlockGate } from '@/features/auth/gate';
 import { membershipPath, profileHref, stationPath } from '@/features/auth/routes';
 import { formatMoney } from '@/features/billing/api';
@@ -91,7 +84,7 @@ export default function StationScreen() {
 
   const leave = useCallback(() => {
     if (router.canGoBack()) router.back();
-    else router.replace('/(app)');
+    else router.dismissTo('/(app)');
   }, [router]);
 
   /** Every unlock plays the scanner's release over this screen: the spinning diamond, then the power bank sliding out. */
@@ -140,7 +133,7 @@ export default function StationScreen() {
         title="That isn't a CUUB station"
         description="Scan the QR code on the front of a CUUB station."
         actionLabel="Back to map"
-        onAction={() => router.replace('/(app)')}
+        onAction={() => router.dismissTo('/(app)')}
       />
     );
   }
@@ -154,7 +147,7 @@ export default function StationScreen() {
         title={notFound ? 'Station not found' : "Couldn't load this station"}
         description={notFound ? 'This code does not match a CUUB station.' : 'Check your connection and try again.'}
         actionLabel={notFound ? 'Back to map' : 'Try again'}
-        onAction={() => (notFound ? router.replace('/(app)') : void station.refetch())}
+        onAction={() => (notFound ? router.dismissTo('/(app)') : void station.refetch())}
       />
     );
   }
@@ -189,7 +182,7 @@ export default function StationScreen() {
   const renderAction = () => {
     if (gate.step === 'sign_in') {
       return (
-        <GradientButton
+        <Button variant="blue"
           label="Sign in to unlock"
           onPress={() => {
             blockedTap('signed_out');
@@ -200,7 +193,7 @@ export default function StationScreen() {
     }
     if (gate.step === 'profile') {
       return (
-        <GradientButton
+        <Button variant="blue"
           label="Finish your profile"
           onPress={() => {
             blockedTap('NO_PROFILE');
@@ -212,7 +205,7 @@ export default function StationScreen() {
     switch (reason) {
       case 'NO_SUBSCRIPTION':
         return (
-          <GradientButton
+          <Button variant="blue"
             label={
               plan
                 ? `Get Pass · ${formatMoney(plan.amountCents, plan.currency)}/${plan.interval}`
@@ -228,7 +221,7 @@ export default function StationScreen() {
         return (
           <>
             {lostRental && paymentsSupported ? (
-              <GradientButton
+              <Button variant="blue"
                 label={
                   lostFeeError
                     ? 'Try again'
@@ -245,13 +238,13 @@ export default function StationScreen() {
               label="Back to map"
               variant="secondary"
               disabled={payingLostFee}
-              onPress={() => router.replace('/(app)')}
+              onPress={() => router.dismissTo('/(app)')}
             />
           </>
         );
       case 'NO_PROFILE':
         return (
-          <GradientButton
+          <Button variant="blue"
             label="Finish your profile"
             onPress={() => {
               blockedTap('NO_PROFILE');
@@ -269,12 +262,12 @@ export default function StationScreen() {
             onPress={() => {
               blockedTap(reason);
               if (reason === 'BUSY') void station.refetch();
-              else router.replace('/(app)');
+              else router.dismissTo('/(app)');
             }}
           />
         );
       default:
-        return <GradientButton label="Unlock" onPress={startUnlock} />;
+        return <Button variant="blue" label="Unlock" onPress={startUnlock} />;
     }
   };
 
@@ -351,7 +344,7 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: '#161616',
+    backgroundColor: colors.panel,
     borderWidth: 1,
     borderColor: colors.border,
     alignItems: 'center',

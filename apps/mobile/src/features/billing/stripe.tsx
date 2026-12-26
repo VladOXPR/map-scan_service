@@ -4,6 +4,7 @@ import {
   AddressCollectionMode,
   LinkDisplay,
   PaymentSheetError,
+  PlatformPayError,
   PlatformPay,
   StripeProvider,
   useStripe,
@@ -15,7 +16,7 @@ import {
   getStripePublishableKey,
   STRIPE_MERCHANT_IDENTIFIER,
 } from '@/lib/config';
-import type { PayableBuyout } from '@/features/rentals/api';
+import type { MemberCheckout, PayableBuyout } from '@/features/rentals/api';
 import type { PlanForSale, SubscriptionSetup } from './api';
 import { formatMoney } from './api';
 import type { CheckoutOutcome, CheckoutPerson } from './types';
@@ -196,5 +197,75 @@ export function useLostPowerBankCheckout() {
       );
     },
     [initPaymentSheet, presentPaymentSheet],
+  );
+}
+
+/**
+ * Pays a member rental's hold: straight to the Apple Pay sheet when the phone
+ * has it, otherwise PaymentSheet (card entry, Google Pay).
+ */
+export function useMemberRentalPayment() {
+  const { initPaymentSheet, presentPaymentSheet, isPlatformPaySupported, confirmPlatformPayPayment } = useStripe();
+
+  return useCallback(
+    async (checkout: MemberCheckout, stationTitle: string | null): Promise<CheckoutOutcome> => {
+      const publishableKey = getStripePublishableKey();
+      if (!publishableKey) return { result: 'failed', errorCode: 'stripe_not_configured' };
+      const amount = (checkout.holdCents / 100).toFixed(2);
+      const label = stationTitle ? `CUUB at ${stationTitle}` : 'CUUB power bank';
+
+      if (await isPlatformPaySupported()) {
+        const { error } = await confirmPlatformPayPayment(checkout.clientSecret, {
+          applePay: {
+            merchantCountryCode: 'US',
+            currencyCode: checkout.currency.toUpperCase(),
+            cartItems: [
+              {
+                paymentType: PlatformPay.PaymentType.Immediate,
+                label: 'Power bank, 1 day (member)',
+                amount: (checkout.memberCents / 100).toFixed(2),
+              },
+              {
+                paymentType: PlatformPay.PaymentType.Immediate,
+                label: 'Tax',
+                amount: ((checkout.holdCents - checkout.memberCents) / 100).toFixed(2),
+              },
+              { paymentType: PlatformPay.PaymentType.Immediate, label: 'CUUB', amount },
+            ],
+          },
+          googlePay: {
+            merchantCountryCode: 'US',
+            currencyCode: checkout.currency.toUpperCase(),
+            testEnv: publishableKey.startsWith('pk_test_'),
+          },
+        });
+        if (!error) return { result: 'completed' };
+        if (error.code === PlatformPayError.Canceled) return { result: 'canceled' };
+        return { result: 'failed', errorCode: String(error.code), message: error.message };
+      }
+
+      return presentSheet(
+        { initPaymentSheet, presentPaymentSheet },
+        {
+          paymentIntentClientSecret: checkout.clientSecret,
+          merchantDisplayName: 'CUUB',
+          customerId: checkout.customerId,
+          customerEphemeralKeySecret: checkout.ephemeralKeySecret,
+          returnURL: 'cuub://stripe-redirect',
+          style: 'alwaysDark',
+          primaryButtonLabel: `Pay ${formatMoney(checkout.holdCents, checkout.currency)}`,
+          appearance: APPEARANCE,
+          ...FIELDS,
+          googlePay: {
+            merchantCountryCode: 'US',
+            currencyCode: checkout.currency.toUpperCase(),
+            testEnv: publishableKey.startsWith('pk_test_'),
+            label,
+            amount,
+          },
+        },
+      );
+    },
+    [confirmPlatformPayPayment, initPaymentSheet, isPlatformPaySupported, presentPaymentSheet],
   );
 }

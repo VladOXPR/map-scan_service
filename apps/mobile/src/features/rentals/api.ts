@@ -46,6 +46,8 @@ export type AppRental = {
   status: RentalStatus;
   paymentStatus: string | null;
   stationCode: string | null;
+  /** The venue it was rented at (newer APIs): its promo shows on the map after the rental starts. */
+  startLocationId?: string | null;
   startTitle: string | null;
   returnTitle: string | null;
   slot: number | null;
@@ -53,6 +55,8 @@ export type AppRental = {
   endedAt: string | null;
   /** Lost power bank fee frozen at unlock. */
   buyoutCents: number | null;
+  /** When the lost power bank fee is charged if it isn't back; null for kiosk rentals. */
+  returnBy?: string | null;
   chargedCents: number | null;
   currency: string | null;
   cardLast4: string | null;
@@ -68,14 +72,49 @@ export async function fetchStationByCode(code: string, token: string | null): Pr
 
 export async function requestUnlock(
   token: string,
-  input: { stationCode: string; clientEventId: string },
+  input: { stationCode: string; clientEventId: string; paymentIntentId?: string },
 ): Promise<AppRental> {
   const { data } = await apiPost<AppRental>('/app/rentals', input, { token });
   return data;
 }
 
+/** Without a Pass, a rental is paid first at the member price: the hold Apple Pay confirms. */
+export type MemberCheckout = {
+  paymentIntentId: string;
+  clientSecret: string;
+  customerId: string;
+  ephemeralKeySecret: string;
+  /** One day at a card tap, before tax. */
+  regularCents: number;
+  /** One day for an app member, before tax. */
+  memberCents: number;
+  /** What Apple Pay holds: a member day plus tax. */
+  holdCents: number;
+  taxRate: number;
+  currency: string;
+};
+
+export async function openMemberCheckout(
+  token: string,
+  input: { stationCode: string; clientEventId: string },
+): Promise<MemberCheckout> {
+  const { data } = await apiPost<MemberCheckout>('/app/rentals/member-checkout', input, { token });
+  return data;
+}
+
+/** Releases an unused hold; the station leaves its member payment screen. */
+export async function closeMemberCheckout(token: string, paymentIntentId: string): Promise<void> {
+  await apiPost(`/app/rentals/member-checkout/${encodeURIComponent(paymentIntentId)}/close`, {}, { token });
+}
+
 export async function fetchRental(token: string, rentalId: string): Promise<AppRental> {
   const { data } = await apiGet<AppRental>(`/app/rentals/${encodeURIComponent(rentalId)}`, { token });
+  return data;
+}
+
+/** Newest first. */
+export async function fetchRentals(token: string, limit = 50): Promise<AppRental[]> {
+  const { data } = await apiGet<AppRental[]>(`/app/rentals?limit=${limit}`, { token });
   return data;
 }
 

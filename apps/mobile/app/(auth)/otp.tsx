@@ -22,7 +22,7 @@ import { tracker } from '@/lib/analytics';
 import { ApiError } from '@/lib/apiClient';
 import { useAuthStore } from '@/store/authStore';
 import { useWelcomeStore } from '@/store/welcomeStore';
-import { spacing } from '@/theme';
+import { colors, spacing } from '@/theme';
 
 const DIDNT_GET_CODE_DELAY_SEC = 10;
 
@@ -70,10 +70,8 @@ export default function OtpScreen() {
       const result = await verifySmsCode(phone, nextCode);
       tracker.track('otp_verified', { isNewUser: result.isNewUser });
       await setSession({ token: result.token, user: result.user });
-      // New signup / re-register after delete → "Welcome to CUUB".
-      // Existing returning account → "Welcome back".
-      const showNew = await shouldShowNewUserWelcome(phone, result.isNewUser);
-      armWelcome(showNew ? 'new' : 'back');
+      // New signup / re-register after delete → "Welcome to CUUB". Returning accounts go straight to the map.
+      if (await shouldShowNewUserWelcome(phone, result.isNewUser)) armWelcome('new');
       // Existing phone-only accounts see the profile step here too.
       router.replace(
         result.user.profileComplete
@@ -114,9 +112,10 @@ export default function OtpScreen() {
     router.replace(phoneHref({ entry: 'resend', next }));
   };
 
+  // An account is required: closing goes back to the phone number, not to the map.
   const onClose = () => {
     tracker.track('login_abandoned', { step: 'otp' });
-    router.replace('/(app)');
+    router.replace(phoneHref({ entry: 'otp_closed', next }));
   };
 
   return (
@@ -176,7 +175,7 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: '#161616',
+    backgroundColor: colors.panel,
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.12)',
     alignItems: 'center',

@@ -50,7 +50,15 @@ function pushProperties(notification: Notifications.Notification) {
   const data = (notification.request.content.data ?? {}) as Record<string, unknown>;
   const kind = typeof data.kind === 'string' ? data.kind : typeof data.type === 'string' ? data.type : 'unknown';
   const trigger = notification.request.trigger as { type?: string } | null;
-  return { kind, remote: trigger?.type === 'push' };
+  // A host's notification carries its venue, so the host can see how many people tapped it.
+  const venue =
+    kind === 'venue_message' && typeof data.locationId === 'string'
+      ? {
+          locationId: data.locationId,
+          ...(typeof data.notificationId === 'string' ? { notificationId: data.notificationId } : {}),
+        }
+      : {};
+  return { kind, remote: trigger?.type === 'push', ...venue };
 }
 
 function trackResponse(response: Notifications.NotificationResponse | null): void {

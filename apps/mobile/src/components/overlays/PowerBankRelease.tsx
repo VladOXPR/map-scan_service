@@ -20,7 +20,7 @@ const SLOT_BOTTOM_COLOR = '#403D42';
 const BODY = '#0099FF';
 const CAP = '#7BD0FF';
 
-const SLIDE_MS = 800;
+export const SLIDE_MS = 800;
 /** Eases in and out without passing the end, so the bank never leaves its clip. */
 const SLIDE_EASING = Easing.bezier(0.4, 0, 0.2, 1);
 
