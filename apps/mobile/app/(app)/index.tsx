@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Linking, StyleSheet, View, useWindowDimensions } from 'react-native';
 import BottomSheet from '@gorhom/bottom-sheet';
 import { useIsFocused, useRouter, type Href } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StationMap } from '@/components/map/StationMap';
 import type { CameraFitRequest } from '@/components/map/StationMap';
 import { StationBottomSheet } from '@/components/sheets/StationBottomSheet';
@@ -9,6 +10,7 @@ import { ReturnBottomSheet, type ReturnOption } from '@/components/sheets/Return
 import { AccountModal } from '@/components/overlays/AccountModal';
 import { CreateAccountSheet } from '@/components/overlays/CreateAccountSheet';
 import { LocationPermissionSheet } from '@/components/overlays/LocationPermissionSheet';
+import { NEARBY_CARDS_LIFT, NearbyStationCards } from '@/components/overlays/NearbyStationCards';
 import { MapTopBlur } from '@/components/overlays/MapTopBlur';
 import { RentalFeedbackSheet } from '@/components/overlays/RentalFeedbackSheet';
 import { ReturnAlertsSheet } from '@/components/overlays/ReturnAlertsSheet';
@@ -20,6 +22,7 @@ import { GiftCelebration } from '@/features/gift/GiftCelebration';
 import { usePendingGift } from '@/features/gift/hooks';
 import {
   EnableLocationButton,
+  nearestBarHeight,
   ProfileButton,
   RentalBar,
   SupportButton,
@@ -42,6 +45,8 @@ import { membershipPath, profileHref } from '@/features/auth/routes';
 import { MembershipSection } from '@/features/billing/MembershipSection';
 import { isAuthFailure } from '@/lib/apiClient';
 import { useNearbyStations } from '@/features/stations/hooks';
+import { rentableStations } from '@/features/stations/rentable';
+import { useNearbyCardImpression } from '@/features/analytics/useNearbyCardImpression';
 import { useLocationPermission } from '@/features/location/hooks';
 import { recordLocationFix } from '@/features/location/fix';
 import { tracker } from '@/lib/analytics';
@@ -67,9 +72,12 @@ const WALK_ROUTE_MAX_MILES = 2;
  */
 const ARRIVAL_STATION_MILES = 0.06;
 const ARRIVAL_OPEN_DELAY_MS = 700;
+/** Cards above Scan to start. */
+const NEARBY_CARDS = 3;
 
 export default function HomeScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const sheetRef = useRef<BottomSheet>(null);
   const returnSheetRef = useRef<BottomSheet>(null);
   const [returnSheetIndex, setReturnSheetIndex] = useState(-1);
@@ -232,17 +240,18 @@ export default function HomeScreen() {
     permission,
   ]);
 
-  const nearestStation = useMemo(() => {
-    const candidates = stations.filter(
-      (s) => s.locationInactive !== true && s.online !== false,
-    );
-    if (!candidates.length) return null;
-    if (!coords) return candidates[0];
+  /** Stations that can rent now, closest first once there is a location. */
+  const nearbyStations = useMemo(() => {
+    const candidates = rentableStations(stations);
+    if (!coords) return candidates.slice(0, NEARBY_CARDS);
     return [...candidates].sort(
       (a, b) =>
         distanceMiles(coords, a) - distanceMiles(coords, b),
-    )[0];
+    ).slice(0, NEARBY_CARDS);
   }, [coords, stations]);
+  const [cardIndex, setCardIndex] = useState(0);
+  const frontCard = Math.max(0, Math.min(cardIndex, nearbyStations.length - 1));
+  const showCards = permission === 'granted' && coords != null && !powerBankOut && nearbyStations.length > 0;
 
   /** The two closest stations with an open slot, while a power bank is out. */
   const returnStations = useMemo(() => {
@@ -271,8 +280,8 @@ export default function HomeScreen() {
   const returnTarget =
     returnStations.find((s) => s.id === returnTargetId) ?? returnStations[0] ?? null;
 
-  /** A return slot while a power bank is out, otherwise a charger: the standing route leads here. */
-  const barStation = powerBankOut ? returnTarget : nearestStation;
+  /** A return slot while a power bank is out, otherwise the front card's charger: the standing route leads here. */
+  const barStation = powerBankOut ? returnTarget : (nearbyStations[frontCard] ?? null);
   /** An open station within walking distance gets the route; with none open, the standing one. */
   const routeStation = selectedStation
     ? coords &&
@@ -293,12 +302,12 @@ export default function HomeScreen() {
   const openStation = useCallback(
     (
       station: Station,
-      options?: { cameraFit?: CameraFitRequest | null },
+      options?: { cameraFit?: CameraFitRequest | null; entry?: string },
     ) => {
       tracker.track(
         station.locationInactive ? 'inactive_station_viewed' : 'station_sheet_opened',
         {
-          entry: options && 'cameraFit' in options ? 'nearest' : 'pin',
+          entry: options?.entry ?? (options && 'cameraFit' in options ? 'nearest' : 'pin'),
           batteriesAvailable: station.batteriesAvailable,
           online: station.online ?? null,
         },
@@ -462,6 +471,24 @@ export default function HomeScreen() {
     return () => clearTimeout(timer);
   }, [promo]);
 
+  // Seeing a venue's nearby card counts as an impression for its host.
+  const cardInView =
+    showCards &&
+    !isLoading &&
+    !isError &&
+    focused &&
+    !sheetOpen &&
+    !giftOpen &&
+    !welcomeVisible &&
+    !locationSheetOpen &&
+    !accountPromptOpen &&
+    !accountOpen &&
+    !feedback.rental;
+  useNearbyCardImpression(
+    cardInView ? (nearbyStations[frontCard]?.locationId ?? null) : null,
+    frontCard + 1,
+  );
+
   const onDeselect = useCallback(() => {
     setCameraFit(null);
     setPinSelectedId(null);
@@ -508,6 +535,21 @@ export default function HomeScreen() {
     },
     [coords],
   );
+
+  /** Another card came to the front: the route follows it, and the map frames the walk there. */
+  const onCardChange = (index: number) => {
+    setCardIndex(index);
+    const station = nearbyStations[index];
+    if (!station || !coords) return;
+    cameraFitToken.current += 1;
+    setCameraTarget(null);
+    setCameraFit({
+      token: cameraFitToken.current,
+      from: coords,
+      to: { latitude: station.latitude, longitude: station.longitude },
+      aboveCards: true,
+    });
+  };
 
   const onOpenReturnSheet = () => {
     void recordLocationFix('find_nearest');
@@ -728,6 +770,7 @@ export default function HomeScreen() {
         cameraFit={cameraFit}
         cameraTarget={cameraTarget}
         routeTo={permission === 'granted' ? routeTo : null}
+        coveredBottom={nearestBarHeight(insets.bottom) + (showCards ? NEARBY_CARDS_LIFT : 0)}
       />
 
       <MapTopBlur />
@@ -756,7 +799,20 @@ export default function HomeScreen() {
         <>
           <ProfileButton onPress={onOpenAccount} />
           <SupportButton onPress={onSupport} />
-          <EnableLocationButton locationShared={locationShared} onPress={onLocatePress} />
+          <EnableLocationButton
+            locationShared={locationShared}
+            onPress={onLocatePress}
+            lift={showCards ? NEARBY_CARDS_LIFT : 0}
+          />
+          {showCards && coords ? (
+            <NearbyStationCards
+              stations={nearbyStations}
+              userCoords={coords}
+              index={frontCard}
+              onIndexChange={onCardChange}
+              onOpen={(station) => openStation(station, { entry: 'card' })}
+            />
+          ) : null}
           {powerBankOut && activeRental ? (
             <RentalBar startedAt={activeRental.startedAt} onPress={onOpenReturnSheet} />
           ) : (

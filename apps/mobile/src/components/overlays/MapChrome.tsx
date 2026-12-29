@@ -84,12 +84,15 @@ export function ProfileButton({ onPress }: { onPress: () => void }) {
 type EnableLocationButtonProps = {
   onPress: () => void;
   locationShared?: boolean;
+  /** Extra height to clear above the bottom bar (the nearby station cards). */
+  lift?: number;
 };
 
 /** Blue locate control — above Nearest location. Icon reflects share state. */
 export function EnableLocationButton({
   onPress,
   locationShared = false,
+  lift = 0,
 }: EnableLocationButtonProps) {
   const insets = useSafeAreaInsets();
   const scale = useSharedValue(1);
@@ -104,7 +107,7 @@ export function EnableLocationButton({
         styles.locationWrap,
         {
           right: spacing[5],
-          bottom: locateBottom(insets.bottom),
+          bottom: locateBottom(insets.bottom) + lift,
         },
       ]}
     >

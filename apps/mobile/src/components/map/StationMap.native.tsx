@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { stationPanelHeight } from '@/components/sheets/panelSize';
-import { Dimensions, Image, Pressable, StyleSheet, View } from 'react-native';
+import { Dimensions, Image, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import {
   Camera,
   CircleLayer,
@@ -8,6 +8,7 @@ import {
   LineLayer,
   MapView,
   MarkerView,
+  Models,
   ShapeSource,
   SymbolLayer,
   UserLocation,
@@ -17,18 +18,42 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Station, Coordinates } from '@/types/station';
 import { configureMapbox, getMapboxTokenStatus } from '@/lib/mapbox';
 import { fetchWalkingRoute } from '@/features/map/fetchWalkingRoute';
+import { rentableStations } from '@/features/stations/rentable';
 import { walkingLabel, walkingMinutes } from '@/features/map/walking';
-import { lineStringToGradientSegments } from '@/features/map/routeGradient';
 import { map as mapTokens, colors } from '@/theme';
-import { stationsToGeoJSON } from '@cuub/core';
-import { MAP_BRAND_BLUE, STATION_ICONS } from './stationIcons';
+import { ROUTE_GRADIENT_STOPS, stationsToGeoJSON } from '@cuub/core';
+import { STATION_ICONS } from './stationIcons';
+import {
+  STATION_MODELS,
+  STATION_SHADOW_STYLE,
+  StationBoxLayers,
+  type StationBoxLayersHandle,
+  useRoadHeadings,
+} from './stationBoxes';
+import { groupedFeatures, groupLevel, groupStations } from './stationGroups';
 import { StationMarker } from './StationMarker';
 import { Text } from '@/components/ui';
 
-/** Single source for map tilt — always `mapTokens.tilt` (53°). */
-const tilt = mapTokens.tilt;
+/**
+ * Isometric view: tilted so the three axes look equally long, and turned 45° so street
+ * grids run diagonally.
+ */
+const tilt = 54.7356;
+const ISO_HEADING = 45;
+/**
+ * Isometric also means no perspective, but Mapbox only offers that (its orthographic
+ * camera) below 15° of tilt. Its lens is fixed too, covering the view's height. So the map
+ * is laid out this many times taller than the screen with only the middle showing, which
+ * works like a telephoto lens and flattens most of the perspective.
+ */
+const LENS = 3;
 
-/** RN hit-targets only when zoomed in — so cluster taps can expand first. */
+/** The isometric angle (45, 135, 225 or 315) closest to `heading`. */
+function nearestIsoHeading(heading: number): number {
+  return ((Math.round((heading - ISO_HEADING) / 90) * 90 + ISO_HEADING) % 360 + 360) % 360;
+}
+
+/** RN hit-targets only when zoomed in — so taps on groups can expand first. */
 const HIT_TARGET_MIN_ZOOM = 14.5;
 export type CameraFitRequest = {
   /** Bump to re-run the same fit (e.g. tapping Nearest again). */
@@ -42,6 +67,11 @@ export type CameraFitRequest = {
    * Used when tapping a non-nearest station pin.
    */
   preserveZoom?: boolean;
+  /**
+   * Frame both points between the top buttons and the bottom chrome, without turning the map.
+   * Used by the nearby station cards, which leave most of the map showing.
+   */
+  aboveCards?: boolean;
 };
 
 type StationMapProps = {
@@ -63,10 +93,12 @@ type StationMapProps = {
   cameraFit?: CameraFitRequest | null;
   /** Walking route from the user, with the walking time above the station: the open one, else the nearest. */
   routeTo?: Coordinates | null;
+  /** Height of the bar and cards over the bottom of the map. */
+  coveredBottom?: number;
 };
 
-/** Lifts the walking pill clear of the (selected, 1.2x) station pin it sits above. */
-const WALK_PILL_LIFT = 36;
+/** Lifts the walking pill clear of the (selected, 1.2x) station box it sits above. */
+const WALK_PILL_LIFT = 64;
 const walkIcon = require('@cuub/assets/map/walk.png');
 
 function WalkingPill({ minutes }: { minutes: number }) {
@@ -80,6 +112,32 @@ function WalkingPill({ minutes }: { minutes: number }) {
   );
 }
 
+/** Every label layer in Mapbox dark-v11. */
+const BASEMAP_LABEL_LAYERS = [
+  'road-label-simple',
+  'waterway-label',
+  'natural-line-label',
+  'natural-point-label',
+  'water-line-label',
+  'water-point-label',
+  'poi-label',
+  'airport-label',
+  'settlement-subdivision-label',
+  'settlement-minor-label',
+  'settlement-major-label',
+  'state-label',
+  'country-label',
+  'continent-label',
+];
+const HIDDEN = { visibility: 'none' as const };
+
+/** Light to dark blue from the user to the station, as on the web map. */
+const ROUTE_GRADIENT: any = [
+  'interpolate',
+  ['linear'],
+  ['line-progress'],
+  ...ROUTE_GRADIENT_STOPS.flat(),
+];
 const PUCK_FILL = '#1F69E1';
 const PITCH_MAP = { circlePitchAlignment: 'map' as const };
 const PULSE_BEAT_MS = 1800;
@@ -157,7 +215,7 @@ function MapAlignedUserPuck({
     <ShapeSource id="cuub-user-puck" shape={shape}>
       <CircleLayer
         id="cuubPuckPulseA"
-        belowLayerID="clusters"
+        belowLayerID="station-box-shadows"
         style={pulseStyle(0)}
       />
       <CircleLayer
@@ -183,11 +241,14 @@ function MapAlignedUserPuck({
 /** The home intro frames the user plus this many of the closest stations. */
 const INTRO_NEAREST_STATIONS = 3;
 
-/** Closest stations to the user, ones that can rent right now first (as Nearest picks). */
+/** Closest stations to the user, ones that can rent right now first (as the nearby cards pick). */
 function nearestStations(user: Coordinates, stations: Station[], count: number): Station[] {
   const byDistance = [...stations].sort((a, b) => distanceMeters(user, a) - distanceMeters(user, b));
-  const usable = (s: Station) => s.locationInactive !== true && s.online !== false;
-  return [...byDistance.filter(usable), ...byDistance.filter((s) => !usable(s))].slice(0, count);
+  const usable = new Set(rentableStations(stations));
+  return [
+    ...byDistance.filter((s) => usable.has(s)),
+    ...byDistance.filter((s) => !usable.has(s)),
+  ].slice(0, count);
 }
 
 function boundsForUserAndStations(
@@ -229,11 +290,28 @@ function boundsForUserAndStations(
   };
 }
 
-function introPadding(insetTop: number) {
+/** Framing a station next door shouldn't zoom in closer than this, in metres. */
+const MIN_CARD_SPAN_M = 150;
+
+/** Bounds around two points, grown about their middle to at least `span` metres each way. */
+function atLeastSpan(a: Coordinates, b: Coordinates, span: number) {
+  const lat = (a.latitude + b.latitude) / 2;
+  const lng = (a.longitude + b.longitude) / 2;
+  const degrees = span / 111320;
+  const halfLat = Math.max(Math.abs(a.latitude - b.latitude), degrees) / 2;
+  const halfLng =
+    Math.max(Math.abs(a.longitude - b.longitude), degrees / Math.cos((lat * Math.PI) / 180)) / 2;
+  return {
+    ne: [lng + halfLng, lat + halfLat] as [number, number],
+    sw: [lng - halfLng, lat - halfLat] as [number, number],
+  };
+}
+
+function introPadding(insetTop: number, overscan: number, coveredBottom: number) {
   const { width: screenW, height: screenH } = Dimensions.get('window');
   return {
-    paddingTop: Math.max(insetTop, 12) + 72,
-    paddingBottom: Math.max(Math.round(screenH * 0.22), 120),
+    paddingTop: Math.max(insetTop, 12) + 72 + overscan,
+    paddingBottom: Math.max(Math.round(screenH * 0.22), 120, coveredBottom + 28) + overscan,
     paddingLeft: Math.max(Math.round(screenW * 0.08), 40),
     paddingRight: Math.max(Math.round(screenW * 0.08), 40),
   };
@@ -315,9 +393,10 @@ export function StationMap({
   cameraZoom,
   cameraFit,
   routeTo,
+  coveredBottom = 0,
 }: StationMapProps) {
   const cameraRef = useRef<Camera>(null);
-  const shapeRef = useRef<ShapeSource>(null);
+  const mapRef = useRef<MapView>(null);
   const handledPressRef = useRef(false);
   const hitTargetsEnabledRef = useRef(false);
   /** One-shot home intro: user-centered → user + closest stations. */
@@ -327,9 +406,12 @@ export function StationMap({
   /** Live camera — used so locate/pan stops don't let Mapbox invent zoom/heading/pitch. */
   const liveCameraRef = useRef<{ zoom: number; heading: number }>({
     zoom: mapTokens.defaultZoom,
-    heading: 0,
+    heading: ISO_HEADING,
   });
   const insets = useSafeAreaInsets();
+  const { height: screenH } = useWindowDimensions();
+  /** Hidden map above the screen, and the same again below it. */
+  const overscan = (screenH * (LENS - 1)) / 2;
   const tokenStatus = getMapboxTokenStatus();
   /** Keyed by route so a line (and its walking time) never shows at a station it wasn't fetched for. */
   const [fetchedRoute, setFetchedRoute] = useState<{
@@ -339,10 +421,24 @@ export function StationMap({
   const [hitTargetsEnabled, setHitTargetsEnabled] = useState(false);
   const [livePuck, setLivePuck] = useState<[number, number] | null>(null);
 
-  const geojson = useMemo(
-    () => stationsToGeoJSON(stations, selectedStationId ?? null),
-    [stations, selectedStationId],
+  /** Whole zoom level the stations are grouped for. */
+  const [level, setLevel] = useState(() =>
+    groupLevel(userCoords ? mapTokens.stationZoom : mapTokens.defaultZoom),
   );
+  const levels = useMemo(() => groupStations(stations), [stations]);
+  const geojson = useMemo(
+    () =>
+      groupedFeatures(
+        stationsToGeoJSON(stations, selectedStationId ?? null).features as GeoJSON.Feature<GeoJSON.Point>[],
+        levels,
+        level,
+        selectedStationId ?? null,
+      ),
+    [stations, selectedStationId, levels, level],
+  );
+
+  const { headings, onCameraMoved } = useRoadHeadings(mapRef, stations, overscan);
+  const boxesRef = useRef<StationBoxLayersHandle>(null);
 
   useEffect(() => {
     configureMapbox();
@@ -384,10 +480,6 @@ export function StationMap({
   }, [routeKey]);
 
   const routeLine = fetchedRoute && fetchedRoute.key === routeKey ? fetchedRoute.feature : null;
-  const routeGradient = useMemo(
-    () => (routeLine ? lineStringToGradientSegments(routeLine) : null),
-    [routeLine],
-  );
   const walkMinutes = routeLine && route ? walkingMinutes(routeLine, route.from, route.to) : null;
 
   useEffect(() => {
@@ -398,15 +490,27 @@ export function StationMap({
 
     const station = cameraFit.to;
     const user = cameraFit.from;
+    if (cameraFit.aboveCards && user) {
+      cameraRef.current?.setCamera({
+        bounds: atLeastSpan(user, station, MIN_CARD_SPAN_M),
+        padding: introPadding(insets.top, overscan, coveredBottom),
+        pitch: tilt,
+        heading: nearestIsoHeading(liveCameraRef.current.heading),
+        animationDuration: 650,
+        animationMode: 'easeTo',
+      });
+      return;
+    }
+
     const { width: screenW, height: screenH } = Dimensions.get('window');
     // Keep pins in the map area above the station panel.
     // The panel leaves only a strip of map, so the framing hugs it.
     const paddingTop = Math.max(insets.top, 12) + 24;
-    const paddingBottom = stationPanelHeight(screenH, insets.bottom) + 16;
+    const paddingBottom = stationPanelHeight(screenH, insets.bottom) + 26;
     const paddingX = 72;
     const padding = {
-      paddingTop,
-      paddingBottom,
+      paddingTop: paddingTop + overscan,
+      paddingBottom: paddingBottom + overscan,
       paddingLeft: paddingX,
       paddingRight: paddingX,
     };
@@ -430,7 +534,7 @@ export function StationMap({
       cameraRef.current?.setCamera({
         centerCoordinate: [station.longitude, station.latitude],
         zoomLevel: mapTokens.stationZoom,
-        heading: 0,
+        heading: ISO_HEADING,
         pitch: tilt,
         padding,
         animationDuration: 650,
@@ -439,8 +543,9 @@ export function StationMap({
       return;
     }
 
-    // Rotate so user→station points screen-right → user left, station right.
-    const heading = (bearingDegrees(user, station) - 90 + 360) % 360;
+    // The isometric angle that puts the station right of and below the user: any higher and
+    // its walking time, which floats above the box, would not fit in the strip of map.
+    const heading = nearestIsoHeading(bearingDegrees(user, station) - 135);
     const mid = {
       latitude: (user.latitude + station.latitude) / 2,
       longitude: (user.longitude + station.longitude) / 2,
@@ -460,7 +565,9 @@ export function StationMap({
       animationDuration: 650,
       animationMode: 'flyTo',
     });
-  }, [cameraFit, insets.top]);
+    // coveredBottom is read as it was when the fit was asked for.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cameraFit, insets.top, overscan]);
 
   useEffect(() => {
     if (!cameraTarget) return;
@@ -503,7 +610,7 @@ export function StationMap({
     if (!userCoords || !stations.length) return;
     if (cameraFit) return;
 
-    const padding = introPadding(insets.top);
+    const padding = introPadding(insets.top, overscan, coveredBottom);
 
     if (!introCenteredRef.current) {
       introCenteredRef.current = true;
@@ -511,7 +618,7 @@ export function StationMap({
         centerCoordinate: [userCoords.longitude, userCoords.latitude],
         zoomLevel: mapTokens.stationZoom,
         pitch: tilt,
-        heading: 0,
+        heading: ISO_HEADING,
         animationDuration: 0,
         animationMode: 'moveTo',
       });
@@ -529,14 +636,14 @@ export function StationMap({
         bounds,
         padding,
         pitch: tilt,
-        heading: 0,
+        heading: ISO_HEADING,
         animationDuration: 1400,
         animationMode: 'flyTo',
       });
     }, 1000);
 
     return () => clearTimeout(timer);
-  }, [introEnabled, userCoords, stations, cameraFit, insets.top]);
+  }, [introEnabled, userCoords, stations, cameraFit, insets.top, overscan, coveredBottom]);
 
   const defaultCenter = useMemo(() => {
     const c = userCoords ?? FALLBACK_CENTER;
@@ -564,46 +671,27 @@ export function StationMap({
     }, 120);
   }, []);
 
-  const expandCluster = useCallback(async (feature: GeoJSON.Feature) => {
-    try {
-      const zoom = await shapeRef.current?.getClusterExpansionZoom(feature);
-      const geometry = feature.geometry;
-      const coords =
-        geometry && 'coordinates' in geometry ? geometry.coordinates : null;
-      if (
-        Array.isArray(coords) &&
-        typeof coords[0] === 'number' &&
-        typeof coords[1] === 'number' &&
-        zoom != null
-      ) {
+  const onShapePress = useCallback(
+    (event: { features: GeoJSON.Feature[] }) => {
+      if (handledPressRef.current) return;
+      // Zoomed in, lone stations have RN hit-targets, so only groups are left to handle.
+      const feature = hitTargetsEnabledRef.current
+        ? event.features?.find((f) => f.properties?.expand_zoom != null)
+        : event.features?.[0];
+      const props = feature?.properties;
+      if (!props) return;
+
+      if (props.expand_zoom != null) {
+        markHandled();
         cameraRef.current?.setCamera({
-          centerCoordinate: [coords[0], coords[1]],
-          zoomLevel: zoom,
+          centerCoordinate: [props.expand_lng, props.expand_lat],
+          zoomLevel: props.expand_zoom,
           pitch: tilt,
           animationDuration: 400,
           animationMode: 'easeTo',
         });
-      }
-    } catch {
-      // Ignore expansion errors; map stays put.
-    }
-  }, []);
-
-  const onShapePress = useCallback(
-    (event: { features: GeoJSON.Feature[] }) => {
-      const feature = event.features?.[0];
-      const props = feature?.properties;
-      if (!props) return;
-
-      // Cluster → always expand (MarkerViews are off / out of the way at this zoom).
-      if (props.cluster && props.cluster_id != null) {
-        markHandled();
-        void expandCluster(feature);
         return;
       }
-
-      // Unclustered via Mapbox only when RN hit-targets are disabled (zoomed out).
-      if (hitTargetsEnabledRef.current) return;
 
       const station = stationsByIdRef.current.get(String(props.id));
       if (station) {
@@ -611,7 +699,7 @@ export function StationMap({
         onSelectStationRef.current(station);
       }
     },
-    [expandCluster, markHandled],
+    [markHandled],
   );
 
   const onStationPress = useCallback(
@@ -632,19 +720,29 @@ export function StationMap({
       zoom: state.properties.zoom,
       heading: state.properties.heading,
     };
+    boxesRef.current?.setZoom(state.properties.zoom);
+    setLevel(groupLevel(state.properties.zoom));
+    onCameraMoved(state.properties.zoom);
     const enabled = state.properties.zoom >= HIT_TARGET_MIN_ZOOM;
     if (enabled === hitTargetsEnabledRef.current) return;
     hitTargetsEnabledRef.current = enabled;
     setHitTargetsEnabled(enabled);
-  }, []);
+  }, [onCameraMoved]);
 
   const stationHitTargets = useMemo(() => {
     if (!hitTargetsEnabled) return null;
-    return stations.map((station) => (
+    // Grouped stations have none: a tap on the group reaches onShapePress and zooms in.
+    const alone = new Set(
+      geojson.features
+        .filter(({ properties: p }) => p?.expand_zoom == null)
+        .map(({ properties: p }) => String(p?.id)),
+    );
+    return stations.filter(({ id }) => alone.has(String(id))).map((station) => (
       <MarkerView
         key={station.id}
         coordinate={[station.longitude, station.latitude]}
-        anchor={{ x: 0.5, y: 0.5 }}
+        // The box stands on the station's point, so most of the target is above it.
+        anchor={{ x: 0.5, y: 0.85 }}
         allowOverlap
         allowOverlapWithPuck
       >
@@ -658,7 +756,7 @@ export function StationMap({
         />
       </MarkerView>
     ));
-  }, [hitTargetsEnabled, onStationPress, stations]);
+  }, [geojson, hitTargetsEnabled, onStationPress, stations]);
 
   if (!tokenStatus.ok) {
     return (
@@ -684,11 +782,15 @@ export function StationMap({
   }
 
   return (
+    <View style={[styles.fill, styles.lens]}>
     <MapView
-      style={styles.fill}
+      ref={mapRef}
+      style={[styles.lensMap, { top: -overscan, height: screenH + 2 * overscan }]}
       styleURL={mapTokens.styleURL}
       logoEnabled
+      logoPosition={{ bottom: overscan + 8, left: 8 }}
       attributionEnabled
+      attributionPosition={{ bottom: overscan + 8, right: 8 }}
       compassEnabled={false}
       scaleBarEnabled={false}
       pitchEnabled={false}
@@ -704,11 +806,17 @@ export function StationMap({
             ? mapTokens.stationZoom
             : mapTokens.defaultZoom,
           pitch: tilt,
-          heading: 0,
+          heading: ISO_HEADING,
         }}
       />
 
+      {/* No street, place or POI names, like the website's map. */}
+      {BASEMAP_LABEL_LAYERS.map((id) => (
+        <SymbolLayer key={id} id={id} existing style={HIDDEN} />
+      ))}
+
       <Images images={STATION_ICONS} />
+      <Models models={STATION_MODELS} />
 
       {showUserLocation ? (
         <UserLocation
@@ -724,71 +832,28 @@ export function StationMap({
       ) : null}
 
       {/*
-        Stations first (stable anchor). Then puck below clusters. Then route
-        below puck. Final stack: path → puck → stations/clusters.
+        Stations first (stable anchor). Then puck below them. Then route
+        below puck. Final stack: path → puck → stations.
         Nearest pin uses the same unclustered-point layer as every other pin.
       */}
       <ShapeSource
-        ref={shapeRef}
         id="stations"
         shape={geojson}
-        cluster
-        clusterRadius={25}
-        clusterMaxZoomLevel={22}
         onPress={onShapePress}
         hitbox={{ width: 44, height: 44 }}
       >
         <CircleLayer
-          id="clusters"
-          filter={['has', 'point_count']}
-          style={{
-            circleColor: MAP_BRAND_BLUE,
-            circleRadius: [
-              'step',
-              ['get', 'point_count'],
-              15,
-              3,
-              20,
-              5,
-              25,
-            ],
-            circleStrokeWidth: 3,
-            circleStrokeColor: '#ffffff',
-            circleStrokeOpacity: 1,
-          }}
+          id="station-box-shadows"
+          style={STATION_SHADOW_STYLE}
         />
-        <SymbolLayer
-          id="cluster-count"
-          filter={['has', 'point_count']}
-          style={{
-            textField: ['to-string', ['get', 'point_count']],
-            textSize: ['step', ['get', 'point_count'], 14, 10, 16, 30, 18],
-            textColor: '#ffffff',
-            textHaloColor: '#ffffff',
-            textHaloWidth: 1,
-            textAllowOverlap: true,
-            textIgnorePlacement: true,
-          }}
+        <StationBoxLayers
+          ref={boxesRef}
+          headings={headings}
+          initialZoom={liveCameraRef.current.zoom}
         />
-        <CircleLayer
-          id="unclustered-circle"
-          filter={[
-            'all',
-            ['!', ['has', 'point_count']],
-            ['==', ['get', 'dimmed'], 0],
-          ]}
-          style={{
-            circleRadius: ['case', ['==', ['get', 'selected'], 1], 14, 12],
-            circleColor: '#ffffff',
-            circleOpacity: 1,
-            circleStrokeWidth: 2,
-            circleStrokeColor: MAP_BRAND_BLUE,
-            circleStrokeOpacity: 1,
-          }}
-        />
+        {/* Flat icons: invisible, kept as the tap targets when zoomed out. */}
         <SymbolLayer
           id="unclustered-point"
-          filter={['!', ['has', 'point_count']]}
           style={{
             iconImage: [
               'match',
@@ -814,10 +879,10 @@ export function StationMap({
               'station-icon-6',
             ],
             iconSize: ['case', ['==', ['get', 'selected'], 1], 1.2, 1],
-            iconOpacity: ['case', ['==', ['get', 'dimmed'], 1], 0.5, 1],
+            iconOpacity: 0,
             iconAllowOverlap: true,
             iconIgnorePlacement: true,
-            iconAnchor: 'center',
+            iconAnchor: 'bottom',
           }}
         />
       </ShapeSource>
@@ -830,20 +895,20 @@ export function StationMap({
         />
       ) : null}
 
-      {routeLine && routeGradient ? (
-        <ShapeSource id="nearest-route" shape={routeGradient}>
+      {routeLine ? (
+        <ShapeSource id="nearest-route" shape={routeLine} lineMetrics>
           <LineLayer
             id="nearest-route-line"
             belowLayerID={
               showUserLocation && (livePuck || userCoords)
                 ? 'cuubPuckPulseA'
-                : 'clusters'
+                : 'station-box-shadows'
             }
             style={{
               lineCap: 'round',
               lineJoin: 'round',
               lineWidth: 9,
-              lineColor: ['get', 'color'],
+              lineGradient: ROUTE_GRADIENT,
             }}
           />
         </ShapeSource>
@@ -863,11 +928,14 @@ export function StationMap({
         </MarkerView>
       ) : null}
     </MapView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  lens: { overflow: 'hidden' },
+  lensMap: { position: 'absolute', left: 0, right: 0 },
   fallback: {
     backgroundColor: colors.bg,
     alignItems: 'center',
@@ -879,8 +947,8 @@ const styles = StyleSheet.create({
     gap: 20,
   },
   stationHit: {
-    width: 48,
-    height: 48,
+    width: 44,
+    height: 56,
   },
   walkPillWrap: {
     paddingBottom: WALK_PILL_LIFT,

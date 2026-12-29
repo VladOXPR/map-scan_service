@@ -191,8 +191,8 @@ export const StationBottomSheet = forwardRef<BottomSheet, StationBottomSheetProp
                     {hasLive ? (
                       <View style={styles.statRows}>
                         <View style={styles.statRow}>
-                          <View style={[styles.statBadge, styles.statBadgeBlue]}>
-                            <Text style={styles.statBadgeText}>{powerbanks}</Text>
+                          <View style={[styles.statBadge, styles.statBadgeLight]}>
+                            <Text style={[styles.statBadgeText, styles.statBadgeTextDark]}>{powerbanks}</Text>
                           </View>
                           <Text style={styles.statLabel}>Powerbanks</Text>
                         </View>
@@ -361,8 +361,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  statBadgeBlue: {
-    backgroundColor: '#0099FF',
+  /** The Directions button's light grey, as on the nearby cards. */
+  statBadgeLight: {
+    backgroundColor: '#BBBBBB',
+    borderWidth: 1,
+    borderColor: '#DADADA',
   },
   statBadgeGrey: {
     backgroundColor: '#4C4C4C',
@@ -371,6 +374,9 @@ const styles = StyleSheet.create({
     color: colors.white,
     fontSize: 14,
     fontWeight: '700',
+  },
+  statBadgeTextDark: {
+    color: colors.black,
   },
   statLabel: {
     color: colors.white,
